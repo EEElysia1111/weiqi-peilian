@@ -288,7 +288,7 @@
           return { ok: true, ready: !!(j.engine && j.engine.ready), human: !!(j.engine && j.engine.humanModel), error: (j.engine && j.engine.error) || '', version: j.version || '', lan: j.lan || '' };
         });
       }).catch(function () {
-        return { ok: false, error: '连不上：确认手机和电脑连同一个 Wi-Fi、电脑上的黑窗口还开着、地址里的端口（默认 8787）没写错', authError: false };
+    return { ok: false, error: '连不上：确认手机和电脑连同一个 Wi-Fi、电脑上的黑窗口还开着、地址里的端口（默认 8787）没写错；手机开着 VPN / 代理时局域网可能被拦，先关掉再试', authError: false };
       });
     }
     function isHost() { return status.host; }
@@ -1415,7 +1415,7 @@
     else statusLine = '还没有连上电脑引擎。';
     openSheet(
       '<div class="sheet-title">连接电脑 KataGo</div>' +
-      '<div class="sheet-sub">19 路和更强的人类棋风对手，要用电脑上运行的 KataGo 来算。手机和电脑连同一个 Wi-Fi。</div>' +
+      '<div class="sheet-sub">19 路和更强的人类棋风对手，要用电脑上运行的 KataGo 来算。手机和电脑连同一个 Wi-Fi；手机开着 VPN / 代理时可能连不上局域网，先关掉再试。</div>' +
       '<div class="exp-sec"><h4>三步</h4><p>1. 电脑上双击「启动引擎.bat」，等黑窗口出现「引擎就绪」。</p><p>2. 电脑会弹出配对页，上面有地址和二维码；' + (isApk() ? '把地址复制下来（带 ?t= 的整条链接也行）。' : '可以直接用手机浏览器扫码打开（最简单）；也可以把地址复制下来填在下面。') + '</p><p>3. 点测试连接，成功后保存。</p></div>' +
       '<div class="exp-sec"><h4>现在的状态</h4><p>' + esc(statusLine) + '</p></div>' +
       '<div class="field"><label for="bridge-url">电脑地址</label><input id="bridge-url" type="url" autocomplete="off" spellcheck="false" value="' + esc(cfg.url || '') + '" placeholder="http://192.168.1.5:8787（可粘贴配对页整条链接）"></div>' +
@@ -1856,7 +1856,7 @@
     var resigned = g.result === 'resign';
     var isKata = g.size === 19;
     var title = resigned ? '已认输' : won ? '你赢了' : '惜败';
-    var sub = resigned ? '这盘先放下，下次再来。' : (g.scoreText ? g.scoreText + (isKata ? ' · 本地估算' : ' · 本地 AI 估算') : '');
+    var sub = resigned ? '这盘先放下，下次再来。' : (g.scoreText ? g.scoreText + (isKata ? ' · KataGo 估算' : ' · 本地 AI 估算') : '');
     var html =
       '<div class="res-hero' + (won ? ' win' : '') + '"><b>' + title + '</b><small>' + esc(sub) + '</small></div>' +
       '<div class="result-grid">' +
@@ -1864,7 +1864,9 @@
       '<div class="result-cell"><b>' + g.moves.length + '</b><small>手数</small></div>' +
       '<div class="result-cell"><b>' + esc(g.scoreText || (resigned ? '认输' : '—')) + '</b><small>结果</small></div>' +
       '</div>' +
-      '<div class="dialog-text">数子按中国规则（子空皆地，黑贴 7.5 目）。本地 AI 很弱，赢了也别太当回事，重点看复盘里有没有能改的地方。</div>' +
+      '<div class="dialog-text">数子按中国规则（子空皆地，黑贴 7.5 目）。' + (isKata
+        ? '19 路对手是电脑上的 KataGo（人类棋风），复盘曲线来自 KataGo 逐手分析；重点看复盘里有没有能改的地方。'
+        : '本地 AI 很弱，赢了也别太当回事，重点看复盘里有没有能改的地方。') + '</div>' +
       '<div class="dialog-actions"><button class="big-btn primary" data-act="result-again">再来一局</button><button class="big-btn ghost" data-act="result-review">复盘这盘</button></div>' +
       '<div class="dialog-actions" style="margin-top:8px">' +
       (llmConfigured() ? '<button class="big-btn ghost" data-act="result-ask">问 AI 教练</button>' : '') +

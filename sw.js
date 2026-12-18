@@ -1,6 +1,6 @@
 /* 围棋陪练 M4 · Service Worker
    离线缓存：应用壳 + 引擎 + 图标。更新时改 VERSION 即可。 */
-var VERSION = 'weiqi-m4-v1';
+var VERSION = 'weiqi-m4-v2';
 var CORE = [
   './',
   './index.html',

@@ -118,7 +118,7 @@ node tools/build-apk.js      # 重新构建 APK（JDK 8 + Android SDK 30；产�
 app/                       ← 仓库内容，也是网页本体
   index.html              页面骨架（对弈 / 记录 / 教练 / 我的）
   manifest.webmanifest    PWA 清单
-  sw.js                   离线缓存（版本号 weiqi-m4-v1，更新时改它；APK 里不注册）
+  sw.js                   离线缓存（版本号 weiqi-m4-v2，更新时改它；APK 里不注册）
   weiqi-peilian-m4.apk    安卓安装包下载副本（0.22 MB，M4）
   css/app.css             全部样式
   js/
@@ -132,7 +132,7 @@ app/                       ← 仓库内容，也是网页本体
     app.js                界面与流程
   icons/                  PWA 图标
 apk/                       ← 本地 APK 工程（不在仓库里）
-  AndroidManifest.xml     package com.weiqi.peilian，versionCode 4 / 1.0.4，minSdk 21 / target 30
+  AndroidManifest.xml     package com.weiqi.peilian，versionCode 5 / 1.0.5，minSdk 21 / target 30
   java/com/weiqi/peilian/MainActivity.java   WebView 壳：appassets 拦截、注入 __WEIQI_APK__、外链、返回键
   res/values/strings.xml、res/drawable/ic_launcher.png
   weiqi.keystore          签名密钥（口令 weiqi-peilian，alias weiqi；后续升级必须用同一密钥）
