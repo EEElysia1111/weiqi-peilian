@@ -869,6 +869,11 @@ button.row:hover { background: rgba(255, 255, 255, .03); }
 .opt-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .opt-row.three { grid-template-columns: repeat(3, 1fr); }
 
+.rank-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+.rank-grid .opt { padding: 9px 4px; }
+.rank-grid .opt b { font-size: 12.5px; }
+.hint-inline { font-size: 10px; color: var(--faint); letter-spacing: 0; margin-left: 6px; }
+
 .dialog-text { font-size: 13px; line-height: 1.75; color: var(--muted); }
 .dialog-text b { color: var(--text); }
 .dialog-actions { display: flex; gap: 8px; margin-top: 16px; }

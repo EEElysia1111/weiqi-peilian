@@ -1,96 +1,134 @@
-# 围棋陪练 M1
+# 围棋陪练 · 应用说明（M2）
 
-> 打开就能下，下完能问一句。手机上随手下一盘 9 / 13 路，AI 本地算；想听讲解，就接一个大模型。
+手机上随手下一盘，想认真一点就打开电脑上的 KataGo；想听「为什么」，就接一个大模型。
 
-在线版（推荐手机用）：**https://eeelysia1111.github.io/weiqi-peilian/**
-源码仓库：https://github.com/EEElysia1111/weiqi-peilian
+- **在线版（手机直接用，9 / 13 路 + AI 教练）**：<https://eeelysia1111.github.io/weiqi-peilian/>
+- **源码仓库**：<https://github.com/EEElysia1111/weiqi-peilian>
+- **电脑本地打开**：双击根目录 `打开对弈.bat`
+- **19 路（需要电脑）**：双击根目录 `启动引擎.bat`，手机扫它给出的二维码 / 打开它给出的地址
 
-## 现在能做什么
+纯静态网页（PWA），没有构建步骤，也没有后端依赖；数据都存在本机浏览器里。
 
-- **对弈**：9 / 13 路；执黑或执白；三档思考速度（快 / 正常 / 慢）；悔棋、停一手、认输、数子；落子二次确认、落子音效、坐标开关。
-- **AI**：离线 MCTS 真算，约 15 级（9 路）/ 20 级（13 路），每手 0.3～1 秒。19 路入口保留但锁定，等 M2 接电脑 KataGo。
-- **提示**：一键出 3 个候选点 + 胜率 + 一句话；点「完整讲解」看四段（为什么 / 接下来 / 风险 / 练什么）。
-- **AI 教练**：接 **OpenAI 兼容接口**（DeepSeek / Kimi / 通义 / 智谱 / OpenAI / 本地 Ollama / 自定义），流式对话，能看到当前局面与提示；Key 只存在本机浏览器。
-- **记录**：自动存档（最多 80 局）；继续未完对局；复盘逐手回放；SGF 导入导出。
-- **PWA**：添加到主屏幕，断网也能打开。
+## 功能
 
-## 怎么打开
+| 功能 | 说明 |
+| --- | --- |
+| 对弈 | 9 / 13 路离线；19 路走电脑上的 KataGo。执黑/执白、悔棋、停一手、认输、数子、落子二次确认、音效 |
+| 本地 AI | 9 路约 15 级、13 路约 20 级，三档思考速度；纯离线 MCTS，打发时间够用 |
+| 电脑 AI（19 路） | KataGo 人类棋风模型（`rank_20k`…`rank_9d`），像该段位的人陪你下；可选 8 档：15/12/9/6/3 级、1 级、1 段、3 段 |
+| 提示 | 3 个候选点 + 胜率 + 一句话理由；19 路还带目差与参考变化（PV），完整讲解四段式 |
+| 讲解 | 本地模板离线可用；配置大模型后自动展开更细，可追问；也可以到「教练」页聊天问棋 |
+| AI 教练 | 任何 OpenAI 兼容接口：DeepSeek / Kimi / 通义 / 智谱 / OpenAI / 本地 Ollama / 自定义。Key 只存在这台设备的浏览器里 |
+| 记录 | 自动存档（最多 80 局）、续下、复盘回放、SGF 导入导出 |
+| PWA | 手机浏览器「添加到主屏幕」；在线版支持断网打开缓存过的应用壳 |
 
-### 电脑
+### 三种「AI」分别干什么
 
-双击 `围棋/打开对弈.bat`，或手动：
+- **本地 MCTS（9 / 13 路）**：在手机里算，负责陪你下、给候选点。棋力是娱乐级，不是教学引擎。
+- **KataGo（19 路，跑在电脑上）**：负责算——对弈、胜率/目差、提示与参考变化；人类棋风模型负责「像人」。
+- **大模型（DeepSeek 等，云端）**：只负责**讲**——把引擎给出的候选与胜率翻译成人话、回答你的追问；它不负责算棋，也不会替你落子。
 
-```powershell
-cd 围棋
-node tools/serve.js 8137 app 0.0.0.0
-```
-
-打开 <http://127.0.0.1:8137/>。
-
-### 手机（同一 WiFi）
-
-手机浏览器打开脚本打印的 `http://<电脑局域网IP>:8137/`。Chrome 菜单 →「添加到主屏幕」。局域网 http 地址装不了 PWA 时，直接用在线版。
-
-### 在线版
-
-打开 <https://eeelysia1111.github.io/weiqi-peilian/>，Chrome 菜单 →「添加到主屏幕」。
-
-## 接 AI 教练（DeepSeek 等）
+## 接 AI 教练（你自己的 Key）
 
 1. 底部「我的」→「模型与 Key」。
-2. 选模型服务。默认 **DeepSeek**：Base URL `https://api.deepseek.com`，模型 `deepseek-flash`（想更强可改成 `deepseek-v4-pro`）。
-3. 填 API Key（在 DeepSeek 开放平台创建）。
-4. 点「测试连接」，通了再「保存」。
+2. 选「DeepSeek」（默认模型 `deepseek-flash`，便宜够用；想要更强可改 `deepseek-v4-pro`），或换 Kimi / 通义 / 智谱 / OpenAI / Ollama / 自定义。
+3. 填 API Key（Ollama 本地可留空）→「测试连接」→「保存」。
+4. 回到对弈页：提示后会多一个「问 AI 教练」/「完整讲解」按钮；教练页也可以直接问。
 
-接好之后：「完整讲解」会自动让模型展开讲；「问教练」和教练页可以自由提问；复盘里也能问。
+说明：这是**浏览器直连模型厂商**，所以 Key 存在 `localStorage`，不会上传到任何第三方；模型厂商若不允许浏览器跨域（CORS），需要改用支持 CORS 的接口或本地代理。`app/` 里没有内置任何 Key。
 
-说明：
+### 预设
 
-- **大模型只负责讲，不负责算棋**。候选点、胜率来自本地 MCTS；prompt 里带上当前局面、候选点、胜率、上一手。
-- 请求由浏览器直连模型服务，Key 不经过任何中转；但存在浏览器 `localStorage` 里，共用设备时注意。
-- 其他模型：预设里有 Kimi、通义、智谱、OpenAI、本地 Ollama；任何 OpenAI 兼容接口用「自定义」填 Base URL + 模型名即可。
-- 如果模型服务不允许浏览器跨域（CORS），「测试连接」会报错；换服务商或走自己的代理。
+| 预设 | Base URL | 默认模型 |
+| --- | --- | --- |
+| DeepSeek | `https://api.deepseek.com` | `deepseek-flash` |
+| Kimi | `https://api.moonshot.cn/v1` | `kimi-k2-0905-preview` |
+| 通义千问 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
+| 智谱 | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| Ollama（本机） | `http://127.0.0.1:11434/v1` | `qwen2.5:7b` |
+
+（以厂商当时的模型名为准，界面里可以直接改。）
+
+## 19 路与电脑桥
+
+19 路需要**同一 Wi‑Fi 下、开着电脑**：手机页面由电脑上的桥服务托管，桥再调用本机 KataGo。
+
+1. 第一次：确认 `engine-opencl/katago.exe` 与 `engine/models/` 里两个模型文件在（见根目录 README 的「电脑引擎」）。
+2. 双击 `启动引擎.bat`（等价于 `node bridge\server.js`）。
+3. 黑窗里会打印「手机扫码 / 手机打开」的地址；页面也有配对二维码。手机连同一个 Wi‑Fi，扫码或用浏览器打开地址即可。
+4. 第一次启动会调优（OpenCL 内核），要等几十秒到几分钟；之后再启动约 10 秒。Windows 可能弹防火墙，允许「专用网络」。
+5. 黑窗保持开着；关掉它 19 路就不可用，手机上的 9 / 13 路与记录不受影响。
+
+为什么不在在线版（https）里直接用 19 路：浏览器不允许 HTTPS 页面去请求局域网里的 `http://` 服务（混合内容），而局域网 `http://` 又注册不了 PWA / 不能离线装。所以：
+
+- **在线版**：9 / 13 路 + AI 教练（可用自己的 Key），可装到主屏幕，离线可下。
+- **电脑桥页面**（`http://<电脑IP>:8787/?t=<token>`）：多出 19 路 + KataGo 提示/讲解；同一个页面也能用 AI 教练。
+
+桥的接口（同源，不需要额外配置 CORS）：
+
+- `GET /api/ping` — 引擎状态（是否就绪、是否加载人类模型、版本）
+- `POST /api/analyze` — 给局面，返回胜率/目差/候选/参考变化（`maxVisits` 可调）
+- `POST /api/move` — 按档位用人类棋风模型采样一手（`rank_20k`…`rank_9d`）
+- 写操作需要 `X-Bridge-Token`（`bridge/token.txt`，或环境变量 `WEIQI_TOKEN`）；页面 URL 里的 `?t=` 读取后会被清掉
 
 ## 数据与隐私
 
-- 设置、棋谱、当前对局都存在本机 `localStorage`（`weiqi.settings.v1` / `weiqi.games.v1` / `weiqi.current.v1`）；清浏览器数据会清掉，重要棋谱请导出 SGF。
-- 无账号、无自建后端、无统计埋点。
-- 公开仓库里没有任何 Key。
-
-## 已知限制（M1）
-
-- 19 路未开放，M2 接电脑 KataGo 后开放；手机和电脑的浏览器数据不互通，用 SGF 搬棋谱。
-- 离线 AI 只是「陪你随手走一盘」的棋力；想认真练，等 M2 的电脑桥。
-- 复盘 = 逐手回放 + SGF 导入导出，没有逐手胜率评分 / 失误标注。
-- 手机性能差异大；觉得 AI 慢可在「我的 → AI 思考速度」调「快」。
-- 局域网 http 下部分 Chrome 不弹安装提示；用 HTTPS 在线版或直接当网页用。
+- 全部在浏览器本机：`localStorage` 里的 `weiqi.settings.v1`、`weiqi.games.v1`、`weiqi.current.v1`；AI 对话随页面存放，刷新仍在（同一浏览器）。
+- 棋谱可在「记录」导出 SGF，换设备用 SGF 搬；没有账号、没有云同步。
+- 电脑桥只监听你的局域网（默认 `0.0.0.0:8787`），不连接外网；模型推理是本机的。
 
 ## 自测
 
+需要 Node 18+ 与 Chrome（无头 CDP）。
+
 ```powershell
 cd 围棋
-node tools/e2e.js
+node tools/e2e.js            # 离线 43 项：9/13 对弈、提示、讲解、教练、记录、复盘、SGF、PWA、刷新持久化
+# 先让电脑桥跑着（另开一个窗口：node bridge\server.js）
+node tools/e2e-bridge.js     # 电脑桥 29 项：19 路、KataGo 应手/提示/讲解、人类棋风档位、复盘、记录
 ```
 
-42 项端到端检查（对弈 / 提示 / 讲解 / 教练流式 / 存档 / 复盘 / SGF / PWA 缓存等），需要本机 Chrome；自带 mock 模型服务，不花钱、不联网。规则引擎另有 18 项单元测试（完整工程目录里的 `prototype/test-board.js`）。
+截图输出在 `shots-m1/`（01–16 离线，20–31 电脑桥）。
 
 ## 目录
 
 ```
 app/
-  index.html   css/app.css
-  js/board.js（规则）  js/mcts.js + mcts-worker.js（离线 AI）
-  js/sgf.js（棋谱）  js/store.js（本地存储）
-  js/coach.js（提示理由 + 大模型接口）  js/app.js（界面与流程）
-  sw.js  manifest.webmanifest  icons/
-tools/
-  serve.js（本地静态服务）  e2e.js（端到端测试）
-  mock-llm.js（假模型，仅测试用）  cdp-ws.js（测试用 CDP）
+  index.html              页面骨架（对弈 / 记录 / 教练 / 我的）
+  manifest.webmanifest    PWA 清单
+  sw.js                   离线缓存（版本号 weiqi-m2-v1，更新时改它）
+  css/app.css             全部样式
+  js/
+    board.js              围棋规则（UMD，Node 里也能 require）
+    mcts.js               本地 MCTS（含子树复用）
+    mcts-worker.js        给本地 MCTS 用的 Worker 包装
+    store.js              localStorage 读写 + 默认设置
+    sgf.js                SGF 读写
+    coach.js              讲解模板 / 提示词 / OpenAI 兼容流式调用
+    app.js                界面与流程
+  icons/                  PWA 图标
+bridge/
+  server.js               电脑桥：静态托管 app + /api/ping /api/analyze /api/move + 配对页 /pair
+  katago.js               KataGo analysis 子进程管理（JSON 行协议）
+  analysis.cfg            analysis 配置（visits、线程、透视 = 黑棋）
+  test-engine.js          引擎冒烟测试
+  bench.js / persp.js     性能与视角测试脚本
+  vendor/qrcode.js        二维码生成（qrcode-generator 1.4.4，MIT）
+engine-opencl/            电脑上的 KataGo（OpenCL 构建，v1.19.0），不随仓库分发
+engine/models/            普通模型 + 人类棋风模型（约 190 MB），不随仓库分发
 ```
 
-## 给开发者的说明
+## 已知限制
 
-- 纯静态、无构建步骤；经典 `<script>` 加载（`file://` 也能跑，但 PWA 需要 http/https）。
-- MCTS 在 Web Worker 里跑；规则引擎与原型共用同一份。
-- 重新生成图标：`python app/tools/make_icons.py`。
-- 部署：把 `app/` 推到 GitHub 仓库根目录，仓库 Settings → Pages → main / root。
+- 19 路只在同一 Wi‑Fi / 局域网；桥目前只跑 Windows（OpenCL 构建；无 NVIDIA CUDA 运行库时用它，32 线程约 800 visits/s）。
+- 离线 9 / 13 路 AI 约 15 / 20 级，不保证强度；19 路才有 KataGo 的人类棋风与真正的胜率/目差。
+- 手机浏览器在后台时 19 路请求可能被挂起，回到前台会继续。
+- 复盘是逐手回放 + 可选「问教练复盘」（19 路会自动给引擎局面分析），没有逐手胜率曲线。
+- 数据在 localStorage，清浏览器数据会丢；跨设备用 SGF。
+
+## 版本
+
+- **M1**：9 / 13 路 + 本地 AI + 记录/复盘 + AI 教练 + PWA（已上线）。
+- **M2**：19 路 + 电脑桥 + KataGo 人类棋风 / 真提示 / 真讲解 + 8 档棋力（当前）。
+- **M3（计划）**：打磨、更多复盘分析、可能的打包。

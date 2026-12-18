@@ -46,6 +46,20 @@
     return { black: b, white: w };
   }
 
+  /* 棋盘越大，布局阶段越长 */
+  function openingMoves(size) { return size >= 15 ? 30 : 12; }
+  function midgameMoves(size) { return size >= 15 ? 150 : 50; }
+  function isKata(analysis) { return !!(analysis && analysis.source === 'katago'); }
+  function sourceLabel(analysis) { return isKata(analysis) ? 'KataGo 分析' : '本地 AI 估计'; }
+  /* 目差（黑棋视角，正数=黑棋领先）说成人话 */
+  function scoreText(sl) {
+    if (typeof sl !== 'number' || isNaN(sl)) return '';
+    var a = Math.abs(sl).toFixed(1);
+    if (sl > 0.05) return '黑棋领先 ' + a + ' 目';
+    if (sl < -0.05) return '白棋领先 ' + a + ' 目';
+    return '双方接近';
+  }
+
   /* 对候选点做一点「人话」层面的判断：提子 / 救子 / 打吃 / 占角 / 拆边 */
   function moveTags(board, x, y, color) {
     var tags = [];
@@ -98,10 +112,10 @@
     if (cap) return '提掉' + region + '的 ' + cap.n + ' 子，实地直接落袋。';
     if (save) return '接回' + region + '被打吃的 ' + save.n + ' 子，避免损失。';
     if (atari) return '打吃' + region + '的 ' + atari.n + ' 子，逼对方应一手。';
-    if (moveNo < 10 && tags.some(function (t) { return t.type === 'corner'; })) {
+    if (moveNo < openingMoves(size) && tags.some(function (t) { return t.type === 'corner'; })) {
       return region + '还空着，' + label + ' 先占角，布局效率高。';
     }
-    if (moveNo < 30) return '在' + region + '展开，' + label + ' 是当前的大场。';
+    if (moveNo < openingMoves(size) + 20) return '在' + region + '展开，' + label + ' 是当前的大场。';
     return '在' + region + '行棋，兼顾联络和实地。';
   }
 
@@ -115,6 +129,8 @@
         label: c.move < 0 ? '停一手' : coordLabel(board.size, c.move % board.size, (c.move / board.size) | 0),
         winrate: c.winrate,
         visits: c.visits,
+        scoreLead: typeof c.scoreLead === 'number' ? c.scoreLead : null,
+        pv: Array.isArray(c.pv) ? c.pv : [],
         reason: c.move < 0 ? '没有合适的落点，可以停一手。' : reasonOf(board, c.move % board.size, (c.move / board.size) | 0, color, moveNo)
       };
     });
@@ -130,7 +146,9 @@
     var cap = tags.filter(function (t) { return t.type === 'capture'; })[0];
     var save = tags.filter(function (t) { return t.type === 'save'; })[0];
     var atari = tags.filter(function (t) { return t.type === 'atari'; })[0];
-    var phase = moveNo < 12 ? '布局' : moveNo < 50 ? '前中盘' : moveNo < 160 ? '中盘' : '收官';
+    var openEnd = openingMoves(size);
+    var midEnd = midgameMoves(size);
+    var phase = moveNo < openEnd ? '布局' : moveNo < midEnd ? '前中盘' : moveNo < midEnd + 110 ? '中盘' : '收官';
     var why, plan, risk, drill;
 
     if (cap) {
@@ -148,12 +166,12 @@
       plan = '对方如果接上，你顺势在附近补强或转身抢占大场；对方如果脱先，下一手就提掉。';
       risk = '打吃之前先看看自己周围有没有断点，别为了打吃把先手走成后手。';
       drill = '这是「吃子·打吃」的手筋，练的时候多问一句：对方有没有反打？';
-    } else if (moveNo < 12 && tags.some(function (t) { return t.type === 'corner'; })) {
+    } else if (moveNo < openEnd && tags.some(function (t) { return t.type === 'corner'; })) {
       why = region + '还是空的，' + label + ' 先占角，守角的同时留下向两翼发展的余地。空角还多的时候，先占角效率最高。';
       plan = '对方来挂角，你可以一间跳或飞压；对方不理，你下一手可以拆边，把角上和边上连成一片。';
       risk = '占角偏重速度和方向，角上的实地还得靠后面的应对来兑现。对方点三三时，提前想好从哪边挡。';
       drill = '这是「布局·占角」的常见下法，记住「先角后边再中腹」。';
-    } else if (moveNo < 50) {
+    } else if (moveNo < midEnd) {
       why = '轮到在' + region + '一带展开。' + label + ' 能扩张自己的模样，同时和附近的棋保持联络。';
       plan = '对方跟着应，你顺势围；对方脱先，你就再往前推一路，把模样做大，注意别把棋走重。';
       risk = '拆边时容易只顾围空，忘了对方打入。下之前先确认：对方打进来，你有没有反击手段？';
@@ -165,9 +183,22 @@
       drill = '中盘可以每盘挑 3 个关键处，问自己「如果脱先会怎样」。';
     }
 
+    // KataGo 给的目差与参考变化，比本地模板更具体
+    var sl = typeof cand.scoreLead === 'number' ? cand.scoreLead : (analysis && typeof analysis.scoreLead === 'number' ? analysis.scoreLead : null);
+    var kata = isKata(analysis);
+    var verdict = '推荐 ' + label + '，黑棋胜率 ' + blackPct + '%' +
+      (sl != null ? '，' + scoreText(sl) : '') +
+      '（' + sourceLabel(analysis) + '）。';
+    if (kata && cand.pv && cand.pv.length > 1) {
+      plan = 'AI 参考变化：' + cand.pv.slice(0, 6).join(' → ') + '。' + plan;
+    }
+    if (kata && sl != null) {
+      risk += sl >= 0 ? '按引擎估计黑棋目前稍好，但胜率波动大，别因为领先就随手。' : '按引擎估计黑棋目前略落后，别急着一手翻盘，先找最大的地方。';
+    }
+
     return {
       title: phase + ' · 第 ' + (moveNo + 1) + ' 手',
-      verdict: '推荐 ' + label + '，黑棋胜率 ' + blackPct + '%（本地 AI 估计）。',
+      verdict: verdict,
       sections: [
         { h: '为什么下这里', p: why },
         { h: '接下来怎么走', p: plan },
@@ -216,6 +247,10 @@
       lines.push('这是复盘模式，当前停在「第 ' + ctx.moveNo + ' 手之后」的局面。');
     } else if (ctx.mode === 'puzzle') {
       lines.push('这是一道死活/吃子题，黑先。');
+    } else if (ctx.engine === 'katago') {
+      lines.push('用户执' + human + '，对手是电脑上的 KataGo（' + (ctx.aiRankLabel || '人类棋风档位') + '，19 路）。已下 ' + ctx.moveNo + ' 手。');
+      if (!ctx.over) lines.push('现在轮到' + (ctx.turn === 1 ? '黑' : '白') + '方下。');
+      else lines.push('对局已经结束。');
     } else {
       lines.push('用户执' + human + '，对手是本地 AI（离线 MCTS，棋力约业余 10~20 级）。已下 ' + ctx.moveNo + ' 手。');
       if (!ctx.over) lines.push('现在轮到' + (ctx.turn === 1 ? '黑' : '白') + '方下。');
@@ -226,11 +261,21 @@
     lines.push(boardAscii(board));
     if (ctx.moves && ctx.moves.length) lines.push('最近的手数：' + movesText(ctx.moves, size, 16) + '。');
     if (ctx.analysis && ctx.analysis.candidates && ctx.analysis.candidates.length) {
+      var kata = isKata(ctx.analysis);
       var cands = ctx.analysis.candidates.slice(0, 3).map(function (c) {
         var lb = c.move < 0 ? '停一手' : coordLabel(size, c.move % size, (c.move / size) | 0);
+        if (kata) {
+          return lb + '（黑棋胜率 ' + (c.winrate * 100).toFixed(1) + '%' +
+            (typeof c.scoreLead === 'number' ? '，黑棋目差 ' + (c.scoreLead >= 0 ? '+' : '') + c.scoreLead.toFixed(1) : '') +
+            (c.pv && c.pv.length ? '，参考变化 ' + c.pv.slice(0, 5).join(' ') : '') + '）';
+        }
         return lb + '（黑棋胜率 ' + (c.winrate * 100).toFixed(1) + '%，' + c.visits + ' 次模拟）';
       });
-      lines.push('本地 MCTS 候选点（胜率是对当前局面的估计，粗糙但可参考）：' + cands.join('；') + '。');
+      if (kata) {
+        lines.push('KataGo 候选点（胜率与目差都是黑棋视角；目差正数=黑棋领先，负数=黑棋落后）：' + cands.join('；') + '。');
+      } else {
+        lines.push('本地 MCTS 候选点（胜率是对当前局面的估计，粗糙但可参考）：' + cands.join('；') + '。');
+      }
     }
     if (ctx.puzzleGoal) lines.push('题目目标：' + ctx.puzzleGoal + '。');
     return lines.join('\n');
@@ -246,6 +291,9 @@
       '4. 回答一般控制在 200 字以内；用户明确要求展开时再写长。',
       '5. 你不是对弈引擎，不负责下棋；用户问「怎么下」时，可以结合候选点给出建议。',
       '6. 如果局面里有明显的吃子/被打吃/断点，优先提醒；如果没有，就讲方向和效率。',
+      (ctx && ctx.engine === 'katago'
+        ? '7. 这盘棋是 19 路，分析来自 KataGo：胜率与目差均为黑棋视角，目差正数表示黑棋领先；参考变化是引擎给出的后续下法，讲的时候可以说「AI 参考变化是…」。'
+        : '7. 这盘棋的分析来自手机本地的轻量 MCTS，胜率只是粗略估计，不要把胜率当成绝对结论。'),
       '',
       contextText(ctx)
     ].join('\n');
@@ -367,6 +415,8 @@
     coordLabel: coordLabel,
     regionName: regionName,
     moveTags: moveTags,
+    openingMoves: openingMoves,
+    sourceLabel: sourceLabel,
     candidatesFromAnalysis: candidatesFromAnalysis,
     explainLocal: explainLocal,
     contextText: contextText,

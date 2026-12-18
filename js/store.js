@@ -15,6 +15,8 @@
     showCoords: true,
     lastSize: 9,
     lastColor: 1,
+    aiRank19: 'rank_12k',   // 19 路电脑 AI 的人类棋风档位
+    bridge: { token: '' },  // 电脑引擎配对令牌（扫码打开时自动写入）
     llm: {
       preset: 'deepseek',
       base: 'https://api.deepseek.com',
@@ -48,12 +50,17 @@
     var s = clone(DEFAULT_SETTINGS);
     if (!saved || typeof saved !== 'object') return s;
     Object.keys(s).forEach(function (k) {
-      if (k === 'llm') return;
+      if (k === 'llm' || k === 'bridge') return;
       if (saved[k] !== undefined) s[k] = saved[k];
     });
     if (saved.llm && typeof saved.llm === 'object') {
       Object.keys(DEFAULT_SETTINGS.llm).forEach(function (k) {
         if (saved.llm[k] !== undefined) s.llm[k] = saved.llm[k];
+      });
+    }
+    if (saved.bridge && typeof saved.bridge === 'object') {
+      Object.keys(DEFAULT_SETTINGS.bridge).forEach(function (k) {
+        if (saved.bridge[k] !== undefined) s.bridge[k] = saved.bridge[k];
       });
     }
     return s;

@@ -50,7 +50,7 @@
           <span class="turn-pill" id="turn-pill">轮到你 · 第 1 手</span>
           <div class="player right">
             <div class="player-meta">
-              <b>本地 AI</b>
+              <b id="ai-name">本地 AI</b>
               <small id="ai-info">离线 · 约 15 级</small>
             </div>
             <span class="stone-dot white" id="ai-dot"></span>
@@ -181,6 +181,16 @@
           </button>
         </div>
 
+        <div class="group-label">19 路 · 电脑引擎</div>
+        <div class="group">
+          <button class="row" id="row-bridge">
+            <span class="row-ico">▣</span>
+            <span class="row-main"><b>电脑 KataGo</b><small id="bridge-sub">19 路需要电脑上的 KataGo，点这里看步骤</small></span>
+            <span class="row-val off" id="bridge-val">未连接</span>
+            <span class="row-arrow">›</span>
+          </button>
+        </div>
+
         <div class="group-label">对弈</div>
         <div class="group">
           <div class="row">
@@ -218,7 +228,7 @@
           </button>
           <button class="row" id="row-about">
             <span class="row-ico">i</span>
-            <span class="row-main"><b>关于与更新</b><small>M1 · 离线 9/13 路</small></span>
+            <span class="row-main"><b>关于与更新</b><small>M2 · 9/13 路离线 + 19 路电脑 KataGo</small></span>
             <span class="row-arrow">›</span>
           </button>
           <button class="row danger" id="row-clear">
@@ -228,7 +238,7 @@
           </button>
         </div>
 
-        <p class="about-note">围棋陪练 M1：棋盘、规则与 9/13 路离线 AI 都在手机本地；AI 教练通过你自己填写的 API Key 调用大模型，Key 只存在本机。19 路需要电脑上的 KataGo 引擎，将在 M2 接入。</p>
+        <p class="about-note">围棋陪练 M2：棋盘、规则与 9/13 路离线 AI 都在手机本地；19 路和更准的提示/讲解由电脑上的 KataGo 来算；AI 教练通过你自己填写的 API Key 调用大模型，Key 只存在本机。</p>
       </section>
     </main>
 

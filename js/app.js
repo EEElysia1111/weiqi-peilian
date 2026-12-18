@@ -9,6 +9,11 @@
   var SPEED_MS = { fast: 320, normal: 600, slow: 1100 };
   var EVAL_MS = { fast: 150, normal: 250, slow: 420 };
   var HINT_MS = { fast: 280, normal: 450, slow: 700 };
+  var AI_VISITS = { fast: 180, normal: 420, slow: 900 };   // 19 路 KataGo 每手思考量
+  var ANALYZE_VISITS = { fast: 240, normal: 480, slow: 800 };
+  var RANKS = ['rank_15k', 'rank_12k', 'rank_9k', 'rank_6k', 'rank_3k', 'rank_1k', 'rank_1d', 'rank_3d'];
+  var RANK_LABELS = { rank_15k: '15 级', rank_12k: '12 级', rank_9k: '9 级', rank_6k: '6 级', rank_3k: '3 级', rank_1k: '1 级', rank_1d: '1 段', rank_3d: '3 段' };
+  function rankLabel(rank) { return RANK_LABELS[rank] || '12 级'; }
   var CHAT_KEY = 'weiqi.chat.v1';
   var SOUND_KEY = 'weiqi.sound.v1';
 
@@ -122,6 +127,92 @@
       });
     }
     return { search: search, init: ensure };
+  })();
+
+  /* ---------------- 电脑引擎桥（KataGo / 19 路） ---------------- */
+  var Bridge = (function () {
+    var status = { host: false, ready: false, human: false, error: '', version: '', url: '' };
+    var listeners = [];
+    var pollTimer = null;
+    function onChange(fn) { listeners.push(fn); }
+    function emit() { listeners.forEach(function (fn) { try { fn(status); } catch (e) {} }); }
+    function headers() {
+      var h = { 'Content-Type': 'application/json' };
+      var tk = state.settings && state.settings.bridge && state.settings.bridge.token;
+      if (tk) h['X-Bridge-Token'] = tk;
+      return h;
+    }
+    function request(path, body, timeoutMs) {
+      var ctrl = new AbortController();
+      var timer = setTimeout(function () { ctrl.abort(); }, timeoutMs || 20000);
+      var opts = body
+        ? { method: 'POST', headers: headers(), body: JSON.stringify(body), signal: ctrl.signal }
+        : { headers: headers(), signal: ctrl.signal };
+      return fetch(path, opts).then(function (res) {
+        clearTimeout(timer);
+        return res.text().then(function (txt) {
+          var j = null;
+          try { j = JSON.parse(txt); } catch (e) {}
+          if (!res.ok || !j || !j.ok) {
+            var err = new Error((j && j.error) || ('请求失败（HTTP ' + res.status + '）'));
+            err.status = res.status;
+            throw err;
+          }
+          return j;
+        });
+      }).catch(function (err) {
+        clearTimeout(timer);
+        if (err && err.name === 'AbortError') { var e2 = new Error('电脑引擎响应超时'); e2.status = 0; throw e2; }
+        throw err;
+      });
+    }
+    function ping() {
+      return fetch('/api/ping', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+        .then(function (j) {
+          if (j && j.ok) {
+            status.host = true;
+            status.version = j.version || '';
+            status.url = j.url || '';
+            status.error = (j.engine && j.engine.error) || '';
+            status.ready = !!(j.engine && j.engine.ready);
+            status.human = !!(j.engine && j.engine.humanModel);
+          } else {
+            status.host = false; status.ready = false; status.human = false; status.error = '';
+          }
+          emit();
+          if (status.host && !status.ready && !status.error) {
+            if (!pollTimer) pollTimer = setTimeout(function () { pollTimer = null; ping(); }, 1500);
+          }
+          return status;
+        });
+    }
+    function init() {
+      // 只有被电脑桥托管的页面才会注入 __WEIQI_BRIDGE__；离线 PWA / 在线版不探测，避免 404
+      if (!window.__WEIQI_BRIDGE__) { status.host = false; status.ready = false; emit(); return Promise.resolve(status); }
+      return ping();
+    }
+    function isHost() { return status.host; }
+    function isReady() { return status.host && status.ready; }
+    function analyze(size, komi, moves, maxVisits) {
+      return request('/api/analyze', { size: size, komi: komi, moves: moves, maxVisits: maxVisits || 480 }, 120000);
+    }
+    function move(size, komi, moves, rank, maxVisits) {
+      return request('/api/move', { size: size, komi: komi, moves: moves, rank: rank, maxVisits: maxVisits || 420 }, 120000);
+    }
+    function toAnalysis(res) {
+      return {
+        source: 'katago',
+        color: res.color,
+        rootWinrate: res.rootWinrate,
+        scoreLead: res.scoreLead,
+        rootVisits: res.rootVisits,
+        moveNumber: res.moveNumber,
+        candidates: (res.candidates || []).map(function (c) {
+          return { move: c.move, visits: c.visits, winrate: c.winrate, scoreLead: c.scoreLead, pv: c.pv || [] };
+        })
+      };
+    }
+    return { status: status, init: init, ping: ping, onChange: onChange, isHost: isHost, isReady: isReady, analyze: analyze, move: move, toAnalysis: toAnalysis };
   })();
 
   /* ---------------- 棋盘绘制 ---------------- */
@@ -377,7 +468,8 @@
     chatAbort: null,
     explain: null,
     installPrompt: null,
-    newOpts: { size: 9, color: 1 },
+    newOpts: { size: 9, color: 1, rank: 'rank_12k' },
+    reviewAnalysis: null,
     dialogOk: null
   };
 
@@ -447,7 +539,13 @@
     if (humanDot) humanDot.className = 'stone-dot ' + (g.humanColor === 1 ? 'black' : 'white');
     if (aiDot) aiDot.className = 'stone-dot ' + (g.aiColor === 1 ? 'black' : 'white');
     $('#player-info').textContent = '执' + (g.humanColor === 1 ? '黑' : '白') + ' · 贴 ' + g.komi + ' 目';
-    $('#ai-info').textContent = (g.size === 9 ? '离线 · 约 15 级' : '离线 · 约 20 级');
+    if (g.size === 19) {
+      $('#ai-name').textContent = 'KataGo';
+      $('#ai-info').textContent = Bridge.isReady() ? '电脑引擎 · 约 ' + rankLabel(g.rank || state.settings.aiRank19) : '电脑引擎 · 未连接';
+    } else {
+      $('#ai-name').textContent = '本地 AI';
+      $('#ai-info').textContent = (g.size === 9 ? '离线 · 约 15 级' : '离线 · 约 20 级');
+    }
     $('#top-chip').textContent = g.size + ' 路';
   }
 
@@ -479,7 +577,11 @@
     if (mark) mark.style.left = pct + '%';
     var el = $('#eval-pct'); if (el) el.textContent = pct.toFixed(1) + '%';
     var note = $('#eval-note');
-    if (note) note.textContent = state.evalBusy ? '计算中…' : '本地 AI 估计';
+    if (note) {
+      if (state.evalBusy) note.textContent = '计算中…';
+      else if (state.game && state.game.size === 19) note.textContent = Bridge.isReady() ? 'KataGo 估计' : '电脑引擎未连接';
+      else note.textContent = '本地 AI 估计';
+    }
   }
 
   function renderCoach() {
@@ -489,7 +591,8 @@
     var link = $('#btn-explain');
     if (!g) return;
     var llm = llmConfigured();
-    tag.textContent = llm ? '本地 + 大模型' : '本地';
+    if (g.size === 19) tag.textContent = Bridge.isReady() ? 'KataGo' : '电脑未连';
+    else tag.textContent = llm ? '本地 + 大模型' : '本地';
     tag.classList.toggle('llm', llm);
 
     if (g.result) {
@@ -575,10 +678,62 @@
     return res && typeof res.rootWinrate === 'number' ? res.rootWinrate : 0.5;
   }
 
+  function applyAnalysis(res, color, purpose) {
+    state.analysis = res;
+    state.lastEval = posEval(res);
+    state.cands = Coach.candidatesFromAnalysis(state.board, color, res, state.game.moves.length);
+    renderEval();
+    if (purpose === 'hint' || state.wantHint) {
+      state.wantHint = false;
+      revealHint(true);
+    } else if (state.hintShown) {
+      renderCoach();
+      applyMarks();
+    }
+    if (state.wantExplain) {
+      state.wantExplain = false;
+      openExplainSheet();
+    }
+  }
+
   function runAnalysis(color, timeMs, purpose) {
     var token = state.gameToken;
+    var g = state.game;
+    if (!g) return;
     state.evalBusy = true;
     renderEval();
+    if (g.size === 19) {
+      if (!Bridge.isReady()) {
+        state.evalBusy = false;
+        state.analysis = null;
+        state.cands = [];
+        state.lastEval = 0.5;
+        if (purpose === 'hint' || state.wantHint) { state.wantHint = false; state.wantExplain = false; toast('19 路需要先连上电脑上的 KataGo'); }
+        renderEval();
+        return;
+      }
+      var visits = ANALYZE_VISITS[state.settings.aiSpeed] || 480;
+      Bridge.analyze(g.size, g.komi, g.moves, visits).then(function (res) {
+        if (token !== state.gameToken) return;
+        state.evalBusy = false;
+        var game = state.game;
+        if (!game || game.result || turn() !== color) { renderEval(); return; }
+        var a = Bridge.toAnalysis(res);
+        if (!a.candidates.length) { renderEval(); return; }
+        applyAnalysis(a, color, purpose);
+      }).catch(function (err) {
+        if (token !== state.gameToken) return;
+        state.evalBusy = false;
+        state.lastEval = 0.5;
+        renderEval();
+        var msg = (err && err.message) || '电脑引擎连接失败';
+        var note = $('#eval-note');
+        if (note) note.textContent = '电脑引擎：' + msg;
+        if (purpose === 'hint' || state.wantHint) { state.wantHint = false; state.wantExplain = false; toast(msg); }
+        if (err && err.status === 401) toast('这个页面还没配对：重新扫电脑上的二维码');
+      });
+      return;
+    }
     Engine.search(state.board.size, state.board.grid, color, { timeMs: timeMs, komi: state.game.komi }).then(function (res) {
       if (token !== state.gameToken) return;
       state.evalBusy = false;
@@ -586,27 +741,14 @@
         renderEval();
         return;
       }
-      state.analysis = res;
-      state.lastEval = posEval(res);
-      state.cands = Coach.candidatesFromAnalysis(state.board, color, res, state.game.moves.length);
-      renderEval();
-      if (purpose === 'hint' || state.wantHint) {
-        state.wantHint = false;
-        revealHint(true);
-      } else if (state.hintShown) {
-        renderCoach();
-        applyMarks();
-      }
-      if (state.wantExplain) {
-        state.wantExplain = false;
-        openExplainSheet();
-      }
+      applyAnalysis(res, color, purpose);
     });
   }
 
   function requestHint() {
     if (!state.game || state.game.result) { toast('这盘已经结束了'); return; }
     if (state.thinking || turn() !== state.game.humanColor) { toast('等 AI 下完这一手'); return; }
+    if (state.game.size === 19 && !Bridge.isReady()) { openBridgeHelpSheet(); return; }
     if (state.hintShown && state.cands.length) { toast('三个候选点已标在棋盘上'); return; }
     if (state.cands.length) { revealHint(true); return; }
     state.wantHint = true;
@@ -739,31 +881,60 @@
     }
   }
 
+  function finishAi(token, move, analysis) {
+    if (token !== state.gameToken) return;
+    var game = state.game;
+    if (!game || game.result || turn() === game.humanColor) return;
+    state.thinking = false;
+    if (!move || move.pass || move.x == null || move.x < 0 || move.y < 0) { doPass(game.aiColor); return; }
+    var legal = state.board.isLegal(move.x, move.y, game.aiColor);
+    if (!legal.ok) { doPass(game.aiColor); return; }
+    var r = state.board.play(move.x, move.y, game.aiColor);
+    if (!r.ok) { doPass(game.aiColor); return; }
+    game.moves.push({ x: move.x, y: move.y, c: game.aiColor, captured: (r.captured && r.captured.length) || 0 });
+    if (analysis) state.lastEval = posEval(analysis);
+    playClick();
+    afterMove();
+  }
+
   function aiMove() {
     var g = state.game;
     if (!g || g.result || turn() === g.humanColor) return;
     var token = state.gameToken;
     state.thinking = true;
     renderGame();
+    if (g.size === 19) {
+      if (!Bridge.isReady()) {
+        state.thinking = false;
+        renderGame();
+        toast('电脑引擎断开了：检查电脑上的黑窗口是否还开着');
+        return;
+      }
+      var visits = AI_VISITS[state.settings.aiSpeed] || 420;
+      Bridge.move(g.size, g.komi, g.moves, g.rank || state.settings.aiRank19, visits).then(function (res) {
+        if (token !== state.gameToken) return;
+        var analysis = Bridge.toAnalysis(res);
+        finishAi(token, res.move || {}, analysis);
+      }).catch(function (err) {
+        if (token !== state.gameToken) return;
+        state.thinking = false;
+        renderGame();
+        toast('电脑引擎没响应：' + ((err && err.message) || '请检查电脑上的黑窗口'));
+      });
+      return;
+    }
     Engine.search(state.board.size, state.board.grid, g.aiColor, { timeMs: aiMs(), komi: g.komi }).then(function (res) {
       if (token !== state.gameToken) return;
       var game = state.game;
       if (!game || game.result || turn() === game.humanColor) return;
-      state.thinking = false;
       if (!res || res.move == null || res.move < 0) {
+        state.thinking = false;
         doPass(game.aiColor);
         return;
       }
       var x = res.move % game.size;
       var y = (res.move / game.size) | 0;
-      var legal = state.board.isLegal(x, y, game.aiColor);
-      if (!legal.ok) { doPass(game.aiColor); return; }
-      var r = state.board.play(x, y, game.aiColor);
-      if (!r.ok) { doPass(game.aiColor); return; }
-      game.moves.push({ x: x, y: y, c: game.aiColor, captured: (r.captured && r.captured.length) || 0 });
-      state.lastEval = posEval(res);
-      playClick();
-      afterMove();
+      finishAi(token, { x: x, y: y }, res);
     });
   }
 
@@ -850,7 +1021,9 @@
   }
 
   /* ---------------- 新局 / 恢复 ---------------- */
-  function newGame(size, humanColor) {
+  function newGame(size, humanColor, rank) {
+    var rk = rank || state.settings.aiRank19 || 'rank_12k';
+    if (RANKS.indexOf(rk) < 0) rk = 'rank_12k';
     state.gameToken++;
     state.thinking = false;
     state.evalBusy = false;
@@ -863,9 +1036,10 @@
     state.pending = null;
     state.lastEval = 0.5;
     state.coachCtx = null;
-    state.newOpts = { size: size, color: humanColor };
-    state.settings.lastSize = size;
+    state.newOpts = { size: size, color: humanColor, rank: rk };
+    state.settings.lastSize = size === 19 ? 9 : size;
     state.settings.lastColor = humanColor;
+    if (size === 19) state.settings.aiRank19 = rk;
     Store.saveSettings(state.settings);
     state.game = {
       id: uid(),
@@ -873,6 +1047,7 @@
       komi: 7.5,
       humanColor: humanColor,
       aiColor: humanColor === 1 ? 2 : 1,
+      rank: size === 19 ? rk : '',
       moves: [],
       result: null,
       score: null,
@@ -925,7 +1100,7 @@
     state.pending = null;
     state.lastEval = 0.5;
     state.coachCtx = null;
-    state.newOpts = { size: g.size, color: g.humanColor };
+    state.newOpts = { size: g.size, color: g.humanColor, rank: g.rank || state.settings.aiRank19 || 'rank_12k' };
     view.size = g.size;
     view.board = state.board;
     view.lastMove = lastMoveOfGame();
@@ -994,12 +1169,15 @@
   /* ---------- 新对局弹层 ---------- */
   function openNewSheet() {
     var opts = state.newOpts || { size: state.settings.lastSize, color: state.settings.lastColor };
-    if (opts.size === 19) opts.size = 9;
-    state.newOpts = { size: opts.size, color: opts.color };
+    var ready = Bridge.isReady();
+    if (opts.size === 19 && !ready) opts.size = 9;
+    var rk = opts.rank || state.settings.aiRank19 || 'rank_12k';
+    if (RANKS.indexOf(rk) < 0) rk = 'rank_12k';
+    state.newOpts = { size: opts.size, color: opts.color, rank: rk };
     var sizeOpts = [
       { v: 9, b: '9 路', s: '2~5 分钟' },
       { v: 13, b: '13 路', s: '8~15 分钟' },
-      { v: 19, b: '19 路', s: 'M2 · 需电脑', locked: true }
+      { v: 19, b: '19 路', s: ready ? '电脑 KataGo' : '需电脑引擎', locked: !ready }
     ].map(function (o) {
       var on = !o.locked && state.newOpts.size === o.v;
       return '<button class="opt' + (on ? ' on' : '') + (o.locked ? ' locked' : '') + '" data-act="' + (o.locked ? 'locked-size' : 'pick-size') + '" data-v="' + o.v + '"><b>' + o.b + '</b><small>' + o.s + '</small></button>';
@@ -1010,30 +1188,59 @@
     ].map(function (o) {
       return '<button class="opt' + (state.newOpts.color === o.v ? ' on' : '') + '" data-act="pick-color" data-v="' + o.v + '"><b>' + o.b + '</b><small>' + o.s + '</small></button>';
     }).join('');
+    var rankHtml = '';
+    if (state.newOpts.size === 19) {
+      rankHtml = '<div class="sheet-h">AI 水平 <span class="hint-inline">KataGo 人类棋风 · 像这个段位的人陪你下</span></div>' +
+        '<div class="rank-grid">' + RANKS.map(function (r) {
+          return '<button class="opt' + (state.newOpts.rank === r ? ' on' : '') + '" data-act="pick-rank" data-v="' + r + '"><b>' + rankLabel(r) + '</b></button>';
+        }).join('') + '</div>';
+    }
     openSheet(
       '<div class="sheet-title">开始新对局</div>' +
-      '<div class="sheet-sub">离线本地 AI，不联网也能下。19 路需要电脑上的 KataGo，将在 M2 开放。</div>' +
+      '<div class="sheet-sub">9 / 13 路用手机本地 AI，离线也能下；19 路用电脑上的 KataGo，棋力可选。</div>' +
       '<div class="sheet-h">棋盘</div><div class="opt-grid">' + sizeOpts + '</div>' +
       '<div class="sheet-h">执子</div><div class="opt-row">' + colorOpts + '</div>' +
+      rankHtml +
       '<div class="dialog-actions" style="margin-top:18px">' +
       '<button class="big-btn ghost" data-act="close">取消</button>' +
       '<button class="big-btn primary" data-act="start-game">开始对局</button>' +
       '</div>'
     );
   }
+
+  function openBridgeHelpSheet() {
+    var st = Bridge.status;
+    var statusLine;
+    if (st.host && st.ready) {
+      statusLine = '已连上电脑引擎' + (st.human ? '（人类棋风模型已加载）。' : '（人类棋风模型未加载，AI 棋力会偏强）。');
+    } else if (st.host) {
+      statusLine = st.error ? '已连上，但引擎出错了：' + st.error : '已连上，电脑引擎还在启动，稍等几秒…';
+    } else {
+      statusLine = '当前是离线 PWA 模式，还没有连上电脑引擎。';
+    }
+    openSheet(
+      '<div class="sheet-title">19 路需要电脑引擎</div>' +
+      '<div class="sheet-sub">19 路棋盘太大，手机算不动。让电脑上的 KataGo 来算，手机只负责显示和落子。</div>' +
+      '<div class="exp-sec"><h4>三步连上</h4><p>1. 在电脑上打开「围棋陪练」文件夹，双击「启动引擎.bat」，等黑窗口里出现「引擎就绪」。</p><p>2. 电脑会弹出配对页，用手机扫上面的二维码。</p><p>3. 手机和电脑连同一个 Wi-Fi；扫码打开的页面里就能选 19 路。</p></div>' +
+      '<div class="exp-sec"><h4>现在的状态</h4><p>' + esc(statusLine) + '</p></div>' +
+      '<div class="exp-sec"><h4>注意</h4><p>电脑引擎要用到电脑的显卡，第一次启动要等几秒到十几秒；黑窗口关掉就断了。9 / 13 路和 AI 教练不受影响，随时能下。</p></div>' +
+      '<div class="dialog-actions" style="margin-top:14px"><button class="big-btn primary" data-act="close">知道了</button></div>'
+    );
+  }
   function startGameFromSheet() {
     var o = state.newOpts;
     var g = state.game;
+    if (o.size === 19 && !Bridge.isReady()) { openBridgeHelpSheet(); return; }
     if (g && !g.result && g.moves.length) {
       confirmSheet({
         title: '开始新对局？',
         text: '当前这盘还没下完，会先存进记录（标记为未完成），以后可以在「记录」里继续。',
         okLabel: '保存并开始',
-        onOk: function () { saveUnfinished(); newGame(o.size, o.color); switchTab('game'); }
+        onOk: function () { saveUnfinished(); newGame(o.size, o.color, o.rank); switchTab('game'); }
       });
     } else {
       closeSheet();
-      newGame(o.size, o.color);
+      newGame(o.size, o.color, o.rank);
       switchTab('game');
     }
   }
@@ -1045,7 +1252,7 @@
     openSheet(
       '<div class="sheet-title">对局操作</div>' +
       '<div class="group">' +
-      '<button class="row" data-act="new-game"><span class="row-ico">＋</span><span class="row-main"><b>新对局</b><small>9 / 13 路，离线本地 AI</small></span><span class="row-arrow">›</span></button>' +
+      '<button class="row" data-act="new-game"><span class="row-ico">＋</span><span class="row-main"><b>新对局</b><small>9 / 13 路离线，19 路连电脑</small></span><span class="row-arrow">›</span></button>' +
       '<button class="row" data-act="pass"' + (over ? ' disabled' : '') + '><span class="row-ico">⊘</span><span class="row-main"><b>停一手</b><small>双方连续停一手就数子</small></span><span class="row-arrow">›</span></button>' +
       '<button class="row" data-act="resign"' + (over ? ' disabled' : '') + '><span class="row-ico">⚑</span><span class="row-main"><b>认输</b><small>放弃这盘，记为负</small></span><span class="row-arrow">›</span></button>' +
       '<button class="row" data-act="review-current"' + (!g || !g.moves.length ? ' disabled' : '') + '><span class="row-ico">◷</span><span class="row-main"><b>复盘这盘</b><small>逐手看棋盘变化</small></span><span class="row-arrow">›</span></button>' +
@@ -1064,8 +1271,8 @@
       '<div class="sheet-sub">中国规则 · 子空皆地 · 黑贴 7.5 目</div>' +
       '<div class="exp-sec"><h4>怎么下</h4><p>点棋盘交叉点落子。横竖相邻的同色棋子是一块棋，一块棋周围的气被对方占完就会被提掉。不能下在没气的地方（自杀），也不能马上提回刚被提掉的那颗子（劫）。</p></div>' +
       '<div class="exp-sec"><h4>什么时候结束</h4><p>双方连续停一手，或者你认输。停一手在「更多」里。</p></div>' +
-      '<div class="exp-sec"><h4>怎么数子</h4><p>数子时，棋盘上活着的棋子 + 围住的空都算地。黑棋减 7.5 目（贴目）后，多的一方赢。本地 AI 很弱，终局边界有时不太准，数子结果只当参考。</p></div>' +
-      '<div class="exp-sec"><h4>本地 AI 有多强</h4><p>9 路大约业余 15 级，13 路大约 20 级。它靠随机模拟（MCTS）算棋，不会背定式，优势是离线、免费、每手不到 1 秒。想认真下 19 路，等 M2 接上电脑里的 KataGo。</p></div>' +
+      '<div class="exp-sec"><h4>怎么数子</h4><p>数子时，棋盘上活着的棋子 + 围住的空都算地。黑棋减 7.5 目（贴目）后，多的一方赢。本地 AI 和 KataGo 的终局边界都可能不太准，数子结果只当参考。</p></div>' +
+      '<div class="exp-sec"><h4>AI 有多强</h4><p>9 路本地 AI 大约业余 15 级，13 路大约 20 级（随机模拟 MCTS，不会背定式，特点是离线、免费、每手不到 1 秒）。19 路用电脑上的 KataGo，棋力可以按人类棋风档位选（15 级到 3 段），提示和讲解也由它来算。</p></div>' +
       '<div class="exp-sec"><h4>提示与讲解</h4><p>「提示」会标出三个候选点（A/B/C）和估计胜率，点候选点看一句理由；「完整讲解」有四段：为什么下这里、接下来怎么走、风险、可以练的点。配置了 API 模型后，AI 教练还能展开讲、继续追问。</p></div>' +
       '<div class="dialog-actions" style="margin-top:14px"><button class="big-btn primary" data-act="close">知道了</button></div>'
     );
@@ -1074,9 +1281,9 @@
   function openAboutSheet() {
     openSheet(
       '<div class="sheet-title">关于与更新</div>' +
-      '<div class="sheet-sub">围棋陪练 M1 · 自用版</div>' +
-      '<div class="exp-sec"><h4>这一版有什么</h4><p>9 / 13 路离线对弈（本地 MCTS）、悔棋、停一手、认输、数子、记录与 SGF 导入导出、逐手复盘、三个候选点提示、本地模板讲解、可选的 AI 教练（DeepSeek / Kimi / 通义 / 智谱 / OpenAI / Ollama / 自定义 OpenAI 兼容接口）。</p></div>' +
-      '<div class="exp-sec"><h4>还没有什么</h4><p>19 路（M2 接电脑 KataGo）、关卡与错题本、段位测试、专业级复盘分析。这一版只求「打开就能下、下完能问一句」。</p></div>' +
+      '<div class="sheet-sub">围棋陪练 M2 · 自用版</div>' +
+      '<div class="exp-sec"><h4>这一版有什么</h4><p>9 / 13 路离线对弈（本地 MCTS）、19 路对弈（电脑上的 KataGo，棋力按人类棋风档位可选）、悔棋、停一手、认输、数子、记录与 SGF 导入导出、逐手复盘、三个候选点提示、本地模板讲解、KataGo 目差与参考变化、可选的 AI 教练（DeepSeek / Kimi / 通义 / 智谱 / OpenAI / Ollama / 自定义 OpenAI 兼容接口）。</p></div>' +
+      '<div class="exp-sec"><h4>还没有什么</h4><p>关卡与错题本、段位测试、专业级复盘分析（M3）。这一版只求「打开就能下、下完能问一句」。</p></div>' +
       '<div class="exp-sec"><h4>数据在哪</h4><p>设置、棋谱、未下完的对局都存在这台设备的浏览器本地存储里；API Key 也只存在本机，只在你点「问教练」时发给你选的模型服务。清除浏览器数据或卸载会一起清掉，重要棋谱请导出 SGF。</p></div>' +
       '<div class="exp-sec"><h4>离线与安装</h4><p>这是 PWA：用手机 Chrome / Edge 打开后可以「添加到主屏幕」。装过一次后，断网也能打开对弈、提示和本地讲解；AI 教练和在线更新需要网络。</p></div>' +
       '<div class="dialog-actions" style="margin-top:14px"><button class="big-btn ghost" data-act="reload-app">刷新 / 检查更新</button><button class="big-btn primary" data-act="close">关闭</button></div>'
@@ -1194,6 +1401,7 @@
     var moveNo = g.moves.length;
     var local = localExplain(cand, moveNo);
     var llm = llmConfigured();
+    var kata = !!(state.analysis && state.analysis.source === 'katago');
     var exp = { cand: cand, local: local, llmText: '', busy: false, abort: null, msgs: null, error: '', asked: [] };
 
     var secs = local.sections.map(function (s) {
@@ -1201,7 +1409,7 @@
     }).join('');
     var html =
       '<div class="sheet-title">' + esc(local.title) + '</div>' +
-      '<div class="sheet-sub">候选点与胜率来自本地 MCTS，讲解先由本地模板生成' + (llm ? '；配置了 AI 教练，会自动展开讲得更细。' : '。') + '</div>' +
+      '<div class="sheet-sub">候选点与胜率来自' + (kata ? '电脑 KataGo（19 路）' : '本地 MCTS') + '，讲解先由本地模板生成' + (llm ? '；配置了 AI 教练，会自动展开讲得更细。' : '。') + '</div>' +
       '<div class="exp-verdict">' + esc(local.verdict) + '</div>' +
       secs +
       '<div class="exp-llm" id="exp-llm"></div>' +
@@ -1217,11 +1425,19 @@
   function explainPrompt() {
     var ex = state.explain;
     var ctx = buildCtx();
+    var kata = !!(state.analysis && state.analysis.source === 'katago');
     var cands = state.cands.map(function (c, i) {
-      return String.fromCharCode(65 + i) + ' ' + c.label + '（黑棋胜率 ' + (c.winrate * 100).toFixed(1) + '%，' + c.visits + ' 次模拟）';
+      var s = String.fromCharCode(65 + i) + ' ' + c.label + '（黑棋胜率 ' + (c.winrate * 100).toFixed(1) + '%';
+      if (kata) {
+        if (typeof c.scoreLead === 'number') s += '，' + (c.scoreLead >= 0 ? '黑棋领先 ' : '白棋领先 ') + Math.abs(c.scoreLead).toFixed(1) + ' 目';
+        if (c.pv && c.pv.length) s += '，参考变化 ' + c.pv.slice(0, 5).join(' ');
+      } else {
+        s += '，' + c.visits + ' 次模拟';
+      }
+      return s + '）';
     }).join('；');
     var text = '请你结合上面的局面，把这一步讲透，让我（业余 10~15 级）真正听懂。\n';
-    text += '本地引擎给的候选点：' + cands + '。\n';
+    text += (kata ? 'KataGo 给的候选点：' : '本地引擎给的候选点：') + cands + '。\n';
     text += '本地模板讲解（供参考，不要照抄）：\n' + ex.local.verdict + '\n' + ex.local.sections.map(function (s) { return s.h + '：' + s.p; }).join('\n') + '\n';
     text += '请用 250 字左右，分「为什么下这里 / 接下来怎么走 / 风险」三点讲，并给一个我可以马上记住的原则。坐标必须与候选点一致，不要编造。';
     return text;
@@ -1380,8 +1596,9 @@
     if (!g) return;
     var won = g.result === 'win';
     var resigned = g.result === 'resign';
+    var isKata = g.size === 19;
     var title = resigned ? '已认输' : won ? '你赢了' : '惜败';
-    var sub = resigned ? '这盘先放下，下次再来。' : (g.scoreText ? g.scoreText + ' · 本地 AI 估算' : '');
+    var sub = resigned ? '这盘先放下，下次再来。' : (g.scoreText ? g.scoreText + (isKata ? ' · 本地估算' : ' · 本地 AI 估算') : '');
     var html =
       '<div class="res-hero' + (won ? ' win' : '') + '"><b>' + title + '</b><small>' + esc(sub) + '</small></div>' +
       '<div class="result-grid">' +
@@ -1400,6 +1617,7 @@
   function openReview(game) {
     if (!game || !game.moves || !game.moves.length) { toast('这盘还没有落子'); return; }
     closeSheet();
+    state.reviewAnalysis = null;
     state.review = { game: game, step: game.moves.length, asked: '' };
     var badge = resultBadge(game);
     var dateText = game.source === 'import' && game.date ? game.date : fmtWhen(game.startedAt);
@@ -1434,6 +1652,7 @@
     reviewView.marks = [];
     reviewView.ghost = null;
     reviewView.draw();
+    state.reviewAnalysis = null;
     $('#review-step').textContent = step === 0 ? '开局' : '第 ' + step + ' 手';
     $('#review-range').value = step;
     $('#review-first').disabled = step <= 0;
@@ -1471,7 +1690,18 @@
     closeReview();
     switchTab('coach');
     if (llmConfigured()) {
-      sendChat(q);
+      if (g.size === 19 && Bridge.isReady() && step > 0) {
+        toast('正在让电脑引擎看这盘棋…');
+        Bridge.analyze(g.size, g.komi, g.moves.slice(0, step), 400).then(function (res) {
+          state.reviewAnalysis = Bridge.toAnalysis(res);
+          sendChat(q);
+        }).catch(function () {
+          state.reviewAnalysis = null;
+          sendChat(q);
+        });
+      } else {
+        sendChat(q);
+      }
     } else {
       var input = $('#chat-input');
       input.value = q;
@@ -1550,7 +1780,7 @@
         title = g.size + ' 路 · 导入棋谱';
         sub = (g.date || fmtWhen(g.startedAt)) + ' · ' + (g.blackName || '黑') + ' vs ' + (g.whiteName || '白') + ' · 共 ' + g.moves.length + ' 手';
       } else {
-        title = g.size + ' 路 · 本地 AI';
+        title = g.size + ' 路 · ' + (g.size === 19 ? '电脑 KataGo' : '本地 AI');
         sub = fmtWhen(g.startedAt) + ' · 共 ' + g.moves.length + ' 手';
       }
       var foot = g.result === 'unfinished'
@@ -1668,24 +1898,30 @@
       var step = Math.min(cc.step, rg.moves.length);
       var rb = replayBoard(rg, step);
       var last = step > 0 ? rg.moves[step - 1] : null;
-      return {
-        mode: 'review', size: rg.size, komi: rg.komi, board: rb, humanColor: rg.humanColor || 1,
-        moves: rg.moves.slice(0, step), moveNo: step,
-        lastMove: last ? moveText(rg.size, last) : null,
-        over: step >= rg.moves.length,
-        turn: step % 2 === 0 ? 1 : 2,
-        analysis: null
-      };
-    }
-    if (!g) return null;
-    var lm = g.moves.length ? g.moves[g.moves.length - 1] : null;
     return {
-      mode: 'game', size: g.size, komi: g.komi, board: state.board, humanColor: g.humanColor,
-      moves: g.moves, moveNo: g.moves.length,
-      lastMove: lm ? moveText(g.size, lm) : null,
-      over: !!g.result, turn: turn(), analysis: state.analysis
+      mode: 'review', size: rg.size, komi: rg.komi, board: rb, humanColor: rg.humanColor || 1,
+      moves: rg.moves.slice(0, step), moveNo: step,
+      lastMove: last ? moveText(rg.size, last) : null,
+      over: step >= rg.moves.length,
+      turn: step % 2 === 0 ? 1 : 2,
+      engine: rg.size === 19 ? 'katago' : 'local',
+      aiRankLabel: rg.size === 19 ? rankLabel(rg.rank || state.settings.aiRank19) + '（KataGo 人类棋风档位）' : '',
+      analysis: state.reviewAnalysis || null
     };
   }
+  if (!g) return null;
+  var lm = g.moves.length ? g.moves[g.moves.length - 1] : null;
+  var is19 = g.size === 19;
+  return {
+    mode: 'game', size: g.size, komi: g.komi, board: state.board, humanColor: g.humanColor,
+    moves: g.moves, moveNo: g.moves.length,
+    lastMove: lm ? moveText(g.size, lm) : null,
+    over: !!g.result, turn: turn(),
+    engine: is19 ? 'katago' : 'local',
+    aiRankLabel: is19 ? rankLabel(g.rank || state.settings.aiRank19) + '（KataGo 人类棋风档位）' : '',
+    analysis: state.analysis
+  };
+}
 
   function sendChat(text) {
     text = String(text || '').trim();
@@ -1799,6 +2035,23 @@
       else if (state.installPrompt) inst.textContent = '点击安装到桌面';
       else inst.textContent = '添加到主屏幕，像 App 一样打开';
     }
+    var bval = $('#bridge-val'), bsub = $('#bridge-sub');
+    if (bval && bsub) {
+      var bs = Bridge.status;
+      if (bs.host && bs.ready) {
+        bval.textContent = '已连接';
+        bval.classList.remove('off');
+        bsub.textContent = 'KataGo 19 路' + (bs.human ? ' · 人类棋风' : ' · 基础模型') + ' · 点这里看连接方法';
+      } else if (bs.host) {
+        bval.textContent = '启动中';
+        bval.classList.add('off');
+        bsub.textContent = bs.error ? '引擎出错：' + bs.error : '电脑引擎正在启动…';
+      } else {
+        bval.textContent = '未连接';
+        bval.classList.add('off');
+        bsub.textContent = '19 路需要电脑上的 KataGo，点这里看步骤';
+      }
+    }
   }
 
   function refreshAll() {
@@ -1861,6 +2114,8 @@
 
     // 我的页
     $('#row-api').addEventListener('click', function () { openApiSheet(); });
+    var rowBridge = $('#row-bridge');
+    if (rowBridge) rowBridge.addEventListener('click', openBridgeHelpSheet);
     $('#seg-speed').addEventListener('click', function (e) {
       var b = e.target.closest('button[data-v]');
       if (!b) return;
@@ -2047,12 +2302,15 @@
       if (f) f();
       return;
     }
-    if (act === 'locked-size') { toast('19 路需要电脑上的 KataGo，M2 开放'); return; }
+    if (act === 'locked-size') { openBridgeHelpSheet(); return; }
     if (act === 'pick-size') {
       state.newOpts.size = +el.dataset.v;
-      $$('#sheet-body [data-act="pick-size"], #sheet-body [data-act="locked-size"]').forEach(function (b) {
-        b.classList.toggle('on', +b.dataset.v === state.newOpts.size);
-      });
+      openNewSheet();
+      return;
+    }
+    if (act === 'pick-rank') {
+      state.newOpts.rank = el.dataset.v || 'rank_12k';
+      openNewSheet();
       return;
     }
     if (act === 'pick-color') {
@@ -2081,7 +2339,7 @@
     if (act === 'result-again') {
       var g = state.game;
       closeSheet();
-      if (g) { newGame(g.size, g.humanColor); switchTab('game'); }
+      if (g) { newGame(g.size, g.humanColor, g.rank || state.settings.aiRank19); switchTab('game'); }
       return;
     }
     if (act === 'result-review') {
@@ -2133,11 +2391,28 @@
   /* ---------------- 启动 ---------------- */
   function boot() {
     state.settings = Store.getSettings();
+    try {
+      var qs = new URLSearchParams(location.search);
+      var tk = qs.get('t');
+      if (tk && tk.length >= 8) {
+        if (state.settings.bridge.token !== tk) {
+          state.settings.bridge.token = tk;
+          Store.saveSettings(state.settings);
+        }
+        if (window.history && history.replaceState) history.replaceState(null, '', location.pathname);
+      }
+    } catch (e) {}
     if (state.settings.lastSize !== 9 && state.settings.lastSize !== 13) state.settings.lastSize = 9;
     if (state.settings.lastColor !== 1 && state.settings.lastColor !== 2) state.settings.lastColor = 1;
+    if (RANKS.indexOf(state.settings.aiRank19 || 'rank_12k') < 0) state.settings.aiRank19 = 'rank_12k';
     loadChat();
     Engine.init();
     bindEvents();
+    Bridge.onChange(function () {
+      if (state.game && state.game.size === 19) { renderPlayers(); renderEval(); }
+      renderSettings();
+    });
+    Bridge.init();
     renderChatChips();
     renderChatNotice();
     renderSettings();
@@ -2153,10 +2428,9 @@
     switchTab('game');
     requestAnimationFrame(function () { view.resize(); });
 
-    window.__weiqi = { state: state, view: view, newGame: newGame, sendChat: sendChat, openReview: openReview, Store: Store, Coach: Coach, Sgf: Sgf };
+    window.__weiqi = { state: state, view: view, newGame: newGame, sendChat: sendChat, openReview: openReview, Store: Store, Coach: Coach, Sgf: Sgf, Bridge: Bridge };
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();
-
