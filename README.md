@@ -72,7 +72,7 @@ cd 围棋
 node tools/e2e.js
 ```
 
-42 项端到端检查（对弈 / 提示 / 讲解 / 教练流式 / 存档 / 复盘 / SGF / PWA 缓存等），需要本机 Chrome；自带 mock 模型服务，不花钱、不联网。规则引擎单独测试：`node prototype/test-board.js`（18 项）。
+42 项端到端检查（对弈 / 提示 / 讲解 / 教练流式 / 存档 / 复盘 / SGF / PWA 缓存等），需要本机 Chrome；自带 mock 模型服务，不花钱、不联网。规则引擎另有 18 项单元测试（完整工程目录里的 `prototype/test-board.js`）。
 
 ## 目录
 
