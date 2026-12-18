@@ -1,0 +1,19 @@
+{
+  "name": "围棋陪练",
+  "short_name": "围棋陪练",
+  "description": "手机上的围棋陪练：离线人机对弈、提示与讲解，可接入 DeepSeek 等大模型做 AI 教练。",
+  "lang": "zh-CN",
+  "id": "./",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0e1110",
+  "theme_color": "#0e1110",
+  "categories": ["games", "education"],
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

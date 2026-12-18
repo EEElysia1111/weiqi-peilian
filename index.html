@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#0e1110">
+  <meta name="description" content="离线可下的手机围棋陪练：9/13 路本地 AI、提示、记录复盘，以及可接入 DeepSeek 等大模型的 AI 教练。">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="围棋陪练">
+  <title>围棋陪练</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./css/app.css">
+</head>
+<body>
+<div class="stage">
+  <div class="phone" id="phone">
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="mark">弈</span>
+        <div class="brand-text">
+          <h1>围棋陪练</h1>
+          <p id="top-sub">离线可下 · 9/13 路</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span class="rank-chip" id="top-chip">9 路</span>
+        <button class="icon-btn" id="btn-menu" aria-label="更多">
+          <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="views" id="views">
+
+      <!-- ============ 对弈 ============ -->
+      <section class="view is-active" id="view-game">
+        <div class="players">
+          <div class="player">
+            <span class="stone-dot black"></span>
+            <div class="player-meta">
+              <b>你</b>
+              <small id="player-info">执黑 · 贴 7.5 目</small>
+            </div>
+          </div>
+          <span class="turn-pill" id="turn-pill">轮到你 · 第 1 手</span>
+          <div class="player right">
+            <div class="player-meta">
+              <b>本地 AI</b>
+              <small id="ai-info">离线 · 约 15 级</small>
+            </div>
+            <span class="stone-dot white" id="ai-dot"></span>
+          </div>
+        </div>
+
+        <div class="board-shell">
+          <canvas id="board" aria-label="围棋棋盘"></canvas>
+          <div class="thinking" id="thinking"><span class="spinner"></span><span>AI 思考中…</span></div>
+        </div>
+
+        <div class="eval">
+          <div class="eval-row">
+            <span>黑棋胜率 <b id="eval-pct">50.0%</b></span>
+            <span class="eval-note" id="eval-note">本地 AI 估计</span>
+          </div>
+          <div class="eval-track">
+            <div class="eval-fill" id="eval-fill"></div>
+            <div class="eval-mark" id="eval-mark"></div>
+          </div>
+        </div>
+
+        <div class="coach-card" id="coach-card">
+          <div class="coach-head">
+            <span class="coach-title"><span class="coach-dot"></span>AI 教练</span>
+            <span class="coach-tag" id="coach-tag">本地</span>
+            <button class="coach-link" id="btn-explain" disabled>完整讲解</button>
+          </div>
+          <div class="coach-body" id="coach-body"></div>
+        </div>
+
+        <div class="action-bar">
+          <button class="action" id="btn-hint">
+            <svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.3 1 2.2h5.2c0-.9.4-1.7 1-2.2A6 6 0 0 0 12 3Z"/></svg>
+            <span>提示</span>
+          </button>
+          <button class="action" id="btn-ask">
+            <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z"/></svg>
+            <span>问教练</span>
+          </button>
+          <button class="action" id="btn-undo">
+            <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
+            <span>悔棋</span>
+          </button>
+          <button class="action" id="btn-more2">
+            <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+            <span>更多</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- ============ 记录 ============ -->
+      <section class="view" id="view-history">
+        <div class="view-head">
+          <div>
+            <h2>记录</h2>
+            <p>棋谱保存在本机，最多 80 局</p>
+          </div>
+          <button class="mini-btn" id="btn-import">导入 SGF</button>
+        </div>
+        <div class="resume-card" id="resume-card" hidden>
+          <div class="resume-main">
+            <span class="resume-tag">未下完</span>
+            <b id="resume-title">第 1 手 · 9 路</b>
+            <small id="resume-sub">点击继续这盘棋</small>
+          </div>
+          <span class="resume-go">继续 →</span>
+        </div>
+        <div id="history-list"></div>
+        <div class="empty" id="history-empty" hidden>
+          <p>还没有下完的棋</p>
+          <small>下完一局，或者把电脑上的 SGF 棋谱导入进来</small>
+        </div>
+      </section>
+
+      <!-- ============ AI 教练 ============ -->
+      <section class="view" id="view-coach">
+        <div class="view-head">
+          <div>
+            <h2>AI 教练</h2>
+            <p>讲思路、讲得失；下棋靠本地 AI</p>
+          </div>
+          <div class="head-actions">
+            <button class="mini-btn" id="btn-coach-clear">清空</button>
+          </div>
+        </div>
+        <div class="chat-notice" id="coach-notice" hidden></div>
+        <div class="chat-scroll" id="chat-scroll">
+          <div class="chat-list" id="chat-list"></div>
+        </div>
+        <div class="chat-chips" id="chat-chips"></div>
+        <div class="composer">
+          <textarea id="chat-input" rows="1" placeholder="问教练：这步为什么？下一步下哪？"></textarea>
+          <button class="send-btn" id="btn-send" aria-label="发送">
+            <svg viewBox="0 0 24 24"><path d="M4 12 20 4l-6 16-3-6-7-2Z"/></svg>
+          </button>
+        </div>
+      </section>
+
+      <!-- ============ 我的 ============ -->
+      <section class="view" id="view-me">
+        <div class="profile">
+          <div class="avatar">弈</div>
+          <div class="profile-text">
+            <b>棋友</b>
+            <small>自用版 · 慢慢下，慢慢涨</small>
+          </div>
+          <div class="profile-side">
+            <small>离线棋力</small>
+            <b>约 15 级</b>
+          </div>
+        </div>
+
+        <div class="stats">
+          <div><b id="st-total">0</b><small>对局</small></div>
+          <div><b id="st-wins">0</b><small>胜</small></div>
+          <div><b id="st-losses">0</b><small>负</small></div>
+          <div><b id="st-rate">—</b><small>胜率</small></div>
+        </div>
+
+        <div class="group-label">AI 教练</div>
+        <div class="group">
+          <button class="row" id="row-api">
+            <span class="row-ico">✦</span>
+            <span class="row-main"><b>模型与 Key</b><small id="api-sub">未配置 · 只能看本地讲解</small></span>
+            <span class="row-val" id="api-val">未配置</span>
+            <span class="row-arrow">›</span>
+          </button>
+        </div>
+
+        <div class="group-label">对弈</div>
+        <div class="group">
+          <div class="row">
+            <span class="row-ico">◐</span>
+            <span class="row-main"><b>AI 思考速度</b><small>慢一点会更强，但每手等更久</small></span>
+            <div class="seg" id="seg-speed">
+              <button data-v="fast">快</button>
+              <button data-v="normal">正常</button>
+              <button data-v="slow">慢</button>
+            </div>
+          </div>
+          <div class="row">
+            <span class="row-ico">◎</span>
+            <span class="row-main"><b>落子二次确认</b><small>手机上防止误触</small></span>
+            <button class="switch" id="sw-confirm" role="switch" aria-checked="false"><i></i></button>
+          </div>
+          <div class="row">
+            <span class="row-ico">♪</span>
+            <span class="row-main"><b>落子音效</b><small>木质棋盘的「啪」</small></span>
+            <button class="switch" id="sw-sound" role="switch" aria-checked="true"><i></i></button>
+          </div>
+          <div class="row">
+            <span class="row-ico">⊞</span>
+            <span class="row-main"><b>棋盘坐标</b><small>显示 A–T / 1–19 与星位</small></span>
+            <button class="switch" id="sw-coords" role="switch" aria-checked="true"><i></i></button>
+          </div>
+        </div>
+
+        <div class="group-label">应用</div>
+        <div class="group">
+          <button class="row" id="row-install">
+            <span class="row-ico">↓</span>
+            <span class="row-main"><b>安装到手机</b><small id="install-sub">添加到主屏幕，像 App 一样打开</small></span>
+            <span class="row-arrow">›</span>
+          </button>
+          <button class="row" id="row-about">
+            <span class="row-ico">i</span>
+            <span class="row-main"><b>关于与更新</b><small>M1 · 离线 9/13 路</small></span>
+            <span class="row-arrow">›</span>
+          </button>
+          <button class="row danger" id="row-clear">
+            <span class="row-ico">⌫</span>
+            <span class="row-main"><b>清空记录与当前对局</b><small>不影响设置和 API Key</small></span>
+            <span class="row-arrow">›</span>
+          </button>
+        </div>
+
+        <p class="about-note">围棋陪练 M1：棋盘、规则与 9/13 路离线 AI 都在手机本地；AI 教练通过你自己填写的 API Key 调用大模型，Key 只存在本机。19 路需要电脑上的 KataGo 引擎，将在 M2 接入。</p>
+      </section>
+    </main>
+
+    <nav class="tabbar" id="tabbar">
+      <button class="tab is-active" data-tab="game">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>
+        <span>对弈</span>
+      </button>
+      <button class="tab" data-tab="history">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>
+        <span>记录</span>
+      </button>
+      <button class="tab" data-tab="coach">
+        <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M5 17l.7 1.9L7.6 20l-1.9.7L5 22.6l-.7-1.9L2.4 20l1.9-.7L5 17Z"/></svg>
+        <span>教练</span>
+      </button>
+      <button class="tab" data-tab="me">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+        <span>我的</span>
+      </button>
+    </nav>
+
+    <div class="scrim" id="scrim"></div>
+    <div class="sheet" id="sheet" role="dialog" aria-modal="true">
+      <div class="sheet-grab"></div>
+      <div class="sheet-body" id="sheet-body"></div>
+    </div>
+
+    <div class="overlay" id="review" aria-hidden="true">
+      <div class="review-head">
+        <button class="icon-btn" id="review-close" aria-label="关闭">
+          <svg viewBox="0 0 24 24" style="fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round"><path d="M15 5l-7 7 7 7"/></svg>
+        </button>
+        <div class="review-title">
+          <b id="review-title">标题</b>
+          <small id="review-sub">副标题</small>
+        </div>
+        <button class="mini-btn" id="review-export">导出</button>
+      </div>
+      <div class="review-board">
+        <canvas id="review-board" aria-label="复盘棋盘"></canvas>
+      </div>
+      <div class="review-ctrl">
+        <div class="review-btns">
+          <button id="review-first" aria-label="开头">⏮</button>
+          <button id="review-prev" aria-label="上一手">◀</button>
+          <span class="review-step" id="review-step">开局</span>
+          <button id="review-next" aria-label="下一手">▶</button>
+          <button id="review-last" aria-label="最后一手">⏭</button>
+        </div>
+        <input type="range" id="review-range" min="0" max="0" value="0" step="1" aria-label="手数">
+        <div class="review-meta" id="review-meta"></div>
+        <div class="review-actions">
+          <button class="ghost-btn" id="review-ask">问教练这盘棋</button>
+          <button class="ghost-btn danger" id="review-delete">删除</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </div>
+</div>
+
+<script src="./js/board.js"></script>
+<script src="./js/mcts.js"></script>
+<script src="./js/sgf.js"></script>
+<script src="./js/store.js"></script>
+<script src="./js/coach.js"></script>
+<script src="./js/app.js"></script>
+</body>
+</html>
