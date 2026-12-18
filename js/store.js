@@ -15,8 +15,9 @@
     showCoords: true,
     lastSize: 9,
     lastColor: 1,
-    aiRank19: 'rank_12k',   // 19 路电脑 AI 的人类棋风档位
-    bridge: { token: '' },  // 电脑引擎配对令牌（扫码打开时自动写入）
+    localLevel: 'rookie',   // 本地 AI 难度：rookie 入门 | easy 简单 | normal 标准
+    aiRank19: 'rank_20k',   // 19 路电脑 AI 的人类棋风档位
+    bridge: { url: '', token: '' },  // 电脑引擎地址（APK 用）与配对令牌
     llm: {
       preset: 'deepseek',
       base: 'https://api.deepseek.com',

@@ -1092,3 +1092,11 @@ button.row:hover { background: rgba(255, 255, 255, .03); }
 .exp-actions .big-btn { flex: none; width: 100%; height: 44px; }
 
 .chat-notice button { color: var(--gold); }
+
+/* M4：新对局弹层的难度/棋力选项 */
+.level-row { grid-template-columns: repeat(3, 1fr); }
+.level-row .opt { padding: 10px 6px; }
+.level-row .opt small { font-size: 10px; }
+.rank-grid { grid-template-columns: repeat(5, 1fr); }
+
+.bridge-hint { font-size: 11px; color: var(--faint); line-height: 1.6; margin-top: 6px; }
