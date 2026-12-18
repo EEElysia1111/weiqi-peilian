@@ -277,6 +277,11 @@
         lines.push('本地 MCTS 候选点（胜率是对当前局面的估计，粗糙但可参考）：' + cands.join('；') + '。');
       }
     }
+    if (ctx.curveText) {
+      lines.push('');
+      lines.push(ctx.curveText);
+      lines.push('（曲线是逐手粗估，单点有波动；以趋势为准，别把每个点都当成精确结论。）');
+    }
     if (ctx.puzzleGoal) lines.push('题目目标：' + ctx.puzzleGoal + '。');
     return lines.join('\n');
   }
@@ -294,6 +299,9 @@
       (ctx && ctx.engine === 'katago'
         ? '7. 这盘棋是 19 路，分析来自 KataGo：胜率与目差均为黑棋视角，目差正数表示黑棋领先；参考变化是引擎给出的后续下法，讲的时候可以说「AI 参考变化是…」。'
         : '7. 这盘棋的分析来自手机本地的轻量 MCTS，胜率只是粗略估计，不要把胜率当成绝对结论。'),
+      (ctx && ctx.curveText
+        ? '8. 如果下面给了「逐手胜率曲线 / 失误手」，点评时先点名最值得改的那一手（第几手、胜率掉了多少），再解释原因；不要从头到尾罗列整条曲线。'
+        : ''),
       '',
       contextText(ctx)
     ].join('\n');

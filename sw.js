@@ -1,6 +1,6 @@
-/* 围棋陪练 M1 · Service Worker
+/* 围棋陪练 M3 · Service Worker
    离线缓存：应用壳 + 引擎 + 图标。更新时改 VERSION 即可。 */
-var VERSION = 'weiqi-m2-v1';
+var VERSION = 'weiqi-m3-v1';
 var CORE = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ var CORE = [
   './js/sgf.js',
   './js/store.js',
   './js/coach.js',
+  './js/review.js',
   './js/app.js',
   './js/mcts-worker.js',
   './manifest.webmanifest',

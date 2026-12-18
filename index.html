@@ -291,6 +291,14 @@
         </div>
         <input type="range" id="review-range" min="0" max="0" value="0" step="1" aria-label="手数">
         <div class="review-meta" id="review-meta"></div>
+        <div class="review-chart-wrap" id="review-chart-wrap">
+          <div class="review-chart-head">
+            <span class="rch-title">胜率曲线 <em>黑棋视角</em></span>
+            <span class="review-chart-note" id="review-chart-note"></span>
+          </div>
+          <canvas id="review-chart" aria-label="逐手胜率曲线"></canvas>
+          <div class="review-insights" id="review-insights"></div>
+        </div>
         <div class="review-actions">
           <button class="ghost-btn" id="review-ask">问教练这盘棋</button>
           <button class="ghost-btn danger" id="review-delete">删除</button>
@@ -307,6 +315,7 @@
 <script src="./js/sgf.js"></script>
 <script src="./js/store.js"></script>
 <script src="./js/coach.js"></script>
+<script src="./js/review.js"></script>
 <script src="./js/app.js"></script>
 </body>
 </html>

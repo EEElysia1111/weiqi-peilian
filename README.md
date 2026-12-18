@@ -1,4 +1,4 @@
-# 围棋陪练 · 应用说明（M2）
+# 围棋陪练 · 应用说明（M3）
 
 手机上随手下一盘，想认真一点就打开电脑上的 KataGo；想听「为什么」，就接一个大模型。
 
@@ -20,6 +20,8 @@
 | 讲解 | 本地模板离线可用；配置大模型后自动展开更细，可追问；也可以到「教练」页聊天问棋 |
 | AI 教练 | 任何 OpenAI 兼容接口：DeepSeek / Kimi / 通义 / 智谱 / OpenAI / 本地 Ollama / 自定义。Key 只存在这台设备的浏览器里 |
 | 记录 | 自动存档（最多 80 局）、续下、复盘回放、SGF 导入导出 |
+| 复盘增强（M3） | 逐手胜率曲线（黑棋视角）、失误手 / 好手提示与一键跳转、每手胜率变化与 AI 更推荐的一手；19 路由电脑 KataGo 逐手分析，9 / 13 路离线本地估算；曲线摘要会交给 AI 教练 |
+| 健壮性（M3） | 电脑桥断线自动巡检与重连；引擎不可用 / 请求失败时显示原因并支持「重试这一手」；引擎恢复后自动续下 |
 | PWA | 手机浏览器「添加到主屏幕」；在线版支持断网打开缓存过的应用壳 |
 
 ### 三种「AI」分别干什么
@@ -70,6 +72,7 @@
 - `GET /api/ping` — 引擎状态（是否就绪、是否加载人类模型、版本）
 - `POST /api/analyze` — 给局面，返回胜率/目差/候选/参考变化（`maxVisits` 可调）
 - `POST /api/move` — 按档位用人类棋风模型采样一手（`rank_20k`…`rank_9d`）
+- `POST /api/review` — 逐手复盘分析：给整盘棋谱，返回各手局面胜率 / 目差 / 推荐手（`visits`、`maxPoints` 可调）
 - 写操作需要 `X-Bridge-Token`（`bridge/token.txt`，或环境变量 `WEIQI_TOKEN`）；页面 URL 里的 `?t=` 读取后会被清掉
 
 ## 数据与隐私
@@ -84,9 +87,10 @@
 
 ```powershell
 cd 围棋
-node tools/e2e.js            # 离线 43 项：9/13 对弈、提示、讲解、教练、记录、复盘、SGF、PWA、刷新持久化
+node tools/e2e.js            # 离线 50 项：9/13 对弈、提示、讲解、教练、记录、复盘+曲线、SGF、PWA、刷新持久化
 # 先让电脑桥跑着（另开一个窗口：node bridge\server.js）
-node tools/e2e-bridge.js     # 电脑桥 29 项：19 路、KataGo 应手/提示/讲解、人类棋风档位、复盘、记录
+node tools/e2e-bridge.js     # 电脑桥 33 项：19 路、KataGo 应手/提示/讲解、人类棋风档位、复盘+曲线、记录
+node tools/test-review-bridge.js   # /api/review 单独自测 31 项（自动起临时桥，不动 8787 上的实例）
 ```
 
 截图输出在 `shots-m1/`（01–16 离线，20–31 电脑桥）。
@@ -99,7 +103,7 @@ node tools/e2e-bridge.js     # 电脑桥 29 项：19 路、KataGo 应手/提示/
 app/                       ← 仓库内容，也是网页本体
   index.html              页面骨架（对弈 / 记录 / 教练 / 我的）
   manifest.webmanifest    PWA 清单
-  sw.js                   离线缓存（版本号 weiqi-m2-v1，更新时改它）
+  sw.js                   离线缓存（版本号 weiqi-m3-v1，更新时改它）
   css/app.css             全部样式
   js/
     board.js              围棋规则（UMD，Node 里也能 require）
@@ -108,10 +112,11 @@ app/                       ← 仓库内容，也是网页本体
     store.js              localStorage 读写 + 默认设置
     sgf.js                SGF 读写
     coach.js              讲解模板 / 提示词 / OpenAI 兼容流式调用
+    review.js             复盘胜率曲线：纯计算 + Canvas 绘制
     app.js                界面与流程
   icons/                  PWA 图标
 bridge/                    ← 本地电脑桥（不在仓库里）
-  server.js               静态托管 app + /api/ping /api/analyze /api/move + 配对页 /pair
+  server.js               静态托管 app + /api/ping /api/analyze /api/move /api/review + 配对页 /pair
   katago.js               KataGo analysis 子进程管理（JSON 行协议）
   analysis.cfg            analysis 配置（visits、线程、透视 = 黑棋）
   test-engine.js          引擎冒烟测试
@@ -126,11 +131,12 @@ engine/models/             ← 普通模型 + 人类棋风模型（约 190 MB）
 - 19 路只在同一 Wi‑Fi / 局域网；桥目前只跑 Windows（OpenCL 构建；无 NVIDIA CUDA 运行库时用它，32 线程约 800 visits/s）。
 - 离线 9 / 13 路 AI 约 15 / 20 级，不保证强度；19 路才有 KataGo 的人类棋风与真正的胜率/目差。
 - 手机浏览器在后台时 19 路请求可能被挂起，回到前台会继续。
-- 复盘是逐手回放 + 可选「问教练复盘」（19 路会自动给引擎局面分析），没有逐手胜率曲线。
+- 9 / 13 路的复盘曲线是本地 AI 逐手粗估，单点会有波动，只适合看趋势；19 路曲线来自 KataGo，较准但耗时约 1～2 分钟。
+- 19 路复盘曲线逐手分析期间如果关掉桥或网络断开，会显示失败并可点「重试」。
 - 数据在 localStorage，清浏览器数据会丢；跨设备用 SGF。
 
 ## 版本
 
 - **M1**：9 / 13 路 + 本地 AI + 记录/复盘 + AI 教练 + PWA（已上线）。
-- **M2**：19 路 + 电脑桥 + KataGo 人类棋风 / 真提示 / 真讲解 + 8 档棋力（当前）。
-- **M3（计划）**：打磨、更多复盘分析、可能的打包。
+- **M2**：19 路 + 电脑桥 + KataGo 人类棋风 / 真提示 / 真讲解 + 8 档棋力（已上线）。
+- **M3**：复盘逐手胜率曲线 + 失误手 / 好手与跳转 + 曲线进 AI 教练上下文 + 断线重连 / 失败重试（当前）。

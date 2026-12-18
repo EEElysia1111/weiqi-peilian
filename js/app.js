@@ -131,11 +131,14 @@
 
   /* ---------------- 电脑引擎桥（KataGo / 19 路） ---------------- */
   var Bridge = (function () {
-    var status = { host: false, ready: false, human: false, error: '', version: '', url: '' };
+    var status = { host: false, ready: false, human: false, error: '', version: '', url: '', lan: '' };
     var listeners = [];
     var pollTimer = null;
+    var watchTimer = null;
+    var lastSnap = '';
     function onChange(fn) { listeners.push(fn); }
     function emit() { listeners.forEach(function (fn) { try { fn(status); } catch (e) {} }); }
+    function snapshot() { return [status.host, status.ready, status.human, status.error, status.version, status.url, status.lan].join('|'); }
     function headers() {
       var h = { 'Content-Type': 'application/json' };
       var tk = state.settings && state.settings.bridge && state.settings.bridge.token;
@@ -173,22 +176,32 @@
             status.host = true;
             status.version = j.version || '';
             status.url = j.url || '';
+            status.lan = j.lan || '';
             status.error = (j.engine && j.engine.error) || '';
             status.ready = !!(j.engine && j.engine.ready);
             status.human = !!(j.engine && j.engine.humanModel);
           } else {
             status.host = false; status.ready = false; status.human = false; status.error = '';
           }
-          emit();
+          var snap = snapshot();
+          if (snap !== lastSnap) { lastSnap = snap; emit(); }
           if (status.host && !status.ready && !status.error) {
             if (!pollTimer) pollTimer = setTimeout(function () { pollTimer = null; ping(); }, 1500);
           }
           return status;
         });
     }
+    // 常驻巡检：电脑桥断开/恢复时界面能自动跟上（每 6 秒一次；页面在后台不打扰）
+    function startWatch() {
+      if (!window.__WEIQI_BRIDGE__ || watchTimer) return;
+      watchTimer = setInterval(function () { if (!document.hidden) ping(); }, 6000);
+      window.addEventListener('online', function () { ping(); });
+      document.addEventListener('visibilitychange', function () { if (!document.hidden) ping(); });
+    }
     function init() {
       // 只有被电脑桥托管的页面才会注入 __WEIQI_BRIDGE__；离线 PWA / 在线版不探测，避免 404
       if (!window.__WEIQI_BRIDGE__) { status.host = false; status.ready = false; emit(); return Promise.resolve(status); }
+      startWatch();
       return ping();
     }
     function isHost() { return status.host; }
@@ -198,6 +211,10 @@
     }
     function move(size, komi, moves, rank, maxVisits) {
       return request('/api/move', { size: size, komi: komi, moves: moves, rank: rank, maxVisits: maxVisits || 420 }, 120000);
+    }
+    function review(size, komi, moves, opts) {
+      opts = opts || {};
+      return request('/api/review', { size: size, komi: komi, moves: moves, visits: opts.visits || 60, maxPoints: opts.maxPoints || 110 }, 300000);
     }
     function toAnalysis(res) {
       return {
@@ -212,7 +229,7 @@
         })
       };
     }
-    return { status: status, init: init, ping: ping, onChange: onChange, isHost: isHost, isReady: isReady, analyze: analyze, move: move, toAnalysis: toAnalysis };
+    return { status: status, init: init, ping: ping, onChange: onChange, isHost: isHost, isReady: isReady, analyze: analyze, move: move, review: review, toAnalysis: toAnalysis };
   })();
 
   /* ---------------- 棋盘绘制 ---------------- */
@@ -470,7 +487,10 @@
     installPrompt: null,
     newOpts: { size: 9, color: 1, rank: 'rank_12k' },
     reviewAnalysis: null,
-    dialogOk: null
+    dialogOk: null,
+    reviewCurve: null,
+    reviewCurveToken: 0,
+    aiError: ''
   };
 
   var view = null;
@@ -579,7 +599,11 @@
     var note = $('#eval-note');
     if (note) {
       if (state.evalBusy) note.textContent = '计算中…';
-      else if (state.game && state.game.size === 19) note.textContent = Bridge.isReady() ? 'KataGo 估计' : '电脑引擎未连接';
+      else if (state.game && state.game.size === 19) {
+        if (Bridge.isReady()) note.textContent = 'KataGo 估计';
+        else if (Bridge.status.host) note.textContent = '电脑引擎启动中…';
+        else note.textContent = '电脑引擎未连接';
+      }
       else note.textContent = '本地 AI 估计';
     }
   }
@@ -601,6 +625,10 @@
         '<div class="coach-actions"><button class="pill-btn primary" data-act="result-review">复盘这盘</button>' +
         '<button class="pill-btn" data-act="new-game">新对局</button>' +
         (llm ? '<button class="pill-btn" data-act="ask-coach">问 AI 教练</button>' : '') + '</div>';
+    } else if (state.aiError) {
+      body.innerHTML = '<p class="coach-text danger">' + esc(state.aiError) + '</p>' +
+        '<div class="coach-actions"><button class="pill-btn primary" data-act="ai-retry">重试这一手</button>' +
+        '<button class="pill-btn" data-act="new-game">新对局</button></div>';
     } else if (state.thinking || turn() !== g.humanColor) {
       body.innerHTML = '<p class="coach-text dim"><span class="dots"><i></i><i></i><i></i></span> AI 正在想这一步…</p>';
     } else if (state.hintShown && state.cands.length) {
@@ -851,6 +879,7 @@
 
   function afterMove() {
     var g = state.game;
+    state.aiError = '';
     state.analysis = null;
     state.cands = [];
     state.hintShown = false;
@@ -901,11 +930,13 @@
     var g = state.game;
     if (!g || g.result || turn() === g.humanColor) return;
     var token = state.gameToken;
+    state.aiError = '';
     state.thinking = true;
     renderGame();
     if (g.size === 19) {
       if (!Bridge.isReady()) {
         state.thinking = false;
+        state.aiError = '电脑引擎断开了：检查电脑上的黑窗口是否还开着，再点重试。';
         renderGame();
         toast('电脑引擎断开了：检查电脑上的黑窗口是否还开着');
         return;
@@ -918,8 +949,10 @@
       }).catch(function (err) {
         if (token !== state.gameToken) return;
         state.thinking = false;
+        state.aiError = '电脑引擎没响应：' + ((err && err.message) || '请检查电脑上的黑窗口') + '。';
         renderGame();
         toast('电脑引擎没响应：' + ((err && err.message) || '请检查电脑上的黑窗口'));
+        Bridge.ping();
       });
       return;
     }
@@ -935,7 +968,21 @@
       var x = res.move % game.size;
       var y = (res.move / game.size) | 0;
       finishAi(token, { x: x, y: y }, res);
+    }).catch(function (err) {
+      if (token !== state.gameToken) return;
+      state.thinking = false;
+      state.aiError = '本地 AI 这一步出错了：' + ((err && err.message) || '请重试') + '。';
+      renderGame();
     });
+  }
+
+  function retryAi() {
+    var g = state.game;
+    if (!g || g.result) return;
+    if (state.thinking) return;
+    if (turn() === g.humanColor) { state.aiError = ''; renderCoach(); return; }
+    if (g.size === 19 && !Bridge.isReady()) { Bridge.ping(); toast('正在重新连接电脑引擎…'); }
+    aiMove();
   }
 
   function endGameByScore() {
@@ -1281,9 +1328,10 @@
   function openAboutSheet() {
     openSheet(
       '<div class="sheet-title">关于与更新</div>' +
-      '<div class="sheet-sub">围棋陪练 M2 · 自用版</div>' +
-      '<div class="exp-sec"><h4>这一版有什么</h4><p>9 / 13 路离线对弈（本地 MCTS）、19 路对弈（电脑上的 KataGo，棋力按人类棋风档位可选）、悔棋、停一手、认输、数子、记录与 SGF 导入导出、逐手复盘、三个候选点提示、本地模板讲解、KataGo 目差与参考变化、可选的 AI 教练（DeepSeek / Kimi / 通义 / 智谱 / OpenAI / Ollama / 自定义 OpenAI 兼容接口）。</p></div>' +
-      '<div class="exp-sec"><h4>还没有什么</h4><p>关卡与错题本、段位测试、专业级复盘分析（M3）。这一版只求「打开就能下、下完能问一句」。</p></div>' +
+      '<div class="sheet-sub">围棋陪练 M3 · 自用版</div>' +
+      '<div class="exp-sec"><h4>这一版有什么</h4><p>9 / 13 路离线对弈（本地 MCTS）、19 路对弈（电脑上的 KataGo，棋力按人类棋风档位可选）、悔棋、停一手、认输、数子、记录与 SGF 导入导出、<b>逐手胜率曲线与失误手标注</b>、三个候选点提示、本地模板讲解、KataGo 目差与参考变化、可选的 AI 教练（DeepSeek / Kimi / 通义 / 智谱 / OpenAI / Ollama / 自定义 OpenAI 兼容接口）。</p></div>' +
+      '<div class="exp-sec"><h4>M3 的优化</h4><p>复盘页多了逐手胜率曲线（黑棋视角）、失误手 / 好手 chip 与一键跳转、每手胜率变化和 AI 更推荐的一手；曲线摘要也会交给 AI 教练，复盘时能直接点名「第几手掉了多少」。19 路复盘由电脑上的 KataGo 逐手分析（约 1～2 分钟）；9 / 13 路离线用本地 AI 粗估。断线或引擎没开时会提示并支持一键重试，连线恢复后自动继续。</p></div>' +
+      '<div class="exp-sec"><h4>还没有什么</h4><p>关卡与错题本、段位测试、专业级变化图。这一版只求「打开就能下、下完能问一句、复盘看得懂」。</p></div>' +
       '<div class="exp-sec"><h4>数据在哪</h4><p>设置、棋谱、未下完的对局都存在这台设备的浏览器本地存储里；API Key 也只存在本机，只在你点「问教练」时发给你选的模型服务。清除浏览器数据或卸载会一起清掉，重要棋谱请导出 SGF。</p></div>' +
       '<div class="exp-sec"><h4>离线与安装</h4><p>这是 PWA：用手机 Chrome / Edge 打开后可以「添加到主屏幕」。装过一次后，断网也能打开对弈、提示和本地讲解；AI 教练和在线更新需要网络。</p></div>' +
       '<div class="dialog-actions" style="margin-top:14px"><button class="big-btn ghost" data-act="reload-app">刷新 / 检查更新</button><button class="big-btn primary" data-act="close">关闭</button></div>'
@@ -1614,10 +1662,139 @@
     openSheet(html);
   }
 
+  /* ---------------- 复盘：逐手胜率曲线 ---------------- */
+  function startReviewCurve(game) {
+    var token = ++state.reviewCurveToken;
+    var N = game.moves.length;
+    var cv = state.reviewCurve = {
+      gameId: game.id, status: 'loading', source: game.size === 19 ? 'katago' : 'local',
+      points: [], data: null, error: '', note: '', total: N
+    };
+    refreshReviewCurve();
+    if (game.size === 19) {
+      if (!Bridge.isReady()) {
+        cv.status = 'unavailable';
+        cv.error = '连上电脑上的 KataGo 后，可以看这盘的逐手胜率曲线';
+        refreshReviewCurve();
+        return;
+      }
+      cv.note = 'KataGo 正在逐手分析…';
+      refreshReviewCurve();
+      Bridge.review(game.size, game.komi, game.moves, { visits: 60, maxPoints: 110 }).then(function (res) {
+        if (token !== state.reviewCurveToken) return;
+        cv.points = (res && res.points) || [];
+        cv.data = ReviewCurve.analyze(game, cv.points);
+        cv.status = 'ready';
+        cv.note = 'KataGo 逐手分析 · 共 ' + N + ' 手';
+        refreshReviewCurve();
+        if (state.review && state.review.game === game) reviewAt(state.review.step);
+      }).catch(function (err) {
+        if (token !== state.reviewCurveToken) return;
+        cv.status = 'error';
+        cv.error = '曲线分析失败：' + ((err && err.message) || '电脑引擎没响应');
+        refreshReviewCurve();
+      });
+      return;
+    }
+    // 9 / 13 路：本地 MCTS 逐手估算，离线可用
+    var per = Math.max(28, Math.min(75, Math.round((N <= 40 ? 3600 : 5200) / (N + 1))));
+    cv.note = '本地逐手估算… 0/' + (N + 1);
+    refreshReviewCurve();
+    var i = 0, collected = [];
+    function nextPos() {
+      if (token !== state.reviewCurveToken) return;
+      if (i > N) {
+        cv.points = collected;
+        cv.data = ReviewCurve.analyze(game, collected);
+        cv.status = 'ready';
+        cv.note = '本地 AI 逐手估算 · 共 ' + N + ' 手';
+        refreshReviewCurve();
+        if (state.review && state.review.game === game) reviewAt(state.review.step);
+        return;
+      }
+      var b = replayBoard(game, i);
+      var color = i % 2 === 0 ? BLACK : WHITE;
+      Engine.search(game.size, b.grid, color, { timeMs: per, komi: game.komi }).then(function (res) {
+        if (token !== state.reviewCurveToken) return;
+        var pt = { step: i, winrate: res && typeof res.rootWinrate === 'number' ? res.rootWinrate : 0.5, scoreLead: null, best: '' };
+        if (res && res.move != null && res.move >= 0) pt.best = Coach.coordLabel(game.size, res.move % game.size, (res.move / game.size) | 0);
+        collected.push(pt);
+        i++;
+        cv.points = collected;
+        cv.note = '本地逐手估算… ' + i + '/' + (N + 1);
+        refreshReviewCurve();
+        setTimeout(nextPos, 0);
+      });
+    }
+    nextPos();
+  }
+
+  function refreshReviewCurve() {
+    var cv = state.reviewCurve;
+    var r = state.review;
+    var canvas = $('#review-chart');
+    if (!canvas || !cv || !r) return;
+    var step = r.step, total = r.game.moves.length;
+    var ready = cv.status === 'ready' && cv.points && cv.points.length;
+    ReviewCurve.draw(canvas, cv.points || [], cv.data || null, {
+      step: step, total: total,
+      emptyText: cv.status === 'unavailable' ? '连上电脑引擎后显示曲线' : (cv.status === 'error' ? '曲线分析失败' : '正在准备胜率曲线…')
+    });
+    var note = $('#review-chart-note');
+    if (note) note.textContent = cv.status === 'loading' ? (cv.note || '逐手分析中…') : (ready ? (cv.note || '') : '');
+    var box = $('#review-insights');
+    if (!box) return;
+    if (cv.status === 'loading') {
+      box.innerHTML = '<span class="rci-note">' + esc(cv.note || '逐手分析中…') + '</span>';
+      return;
+    }
+    if (cv.status === 'unavailable' || cv.status === 'error') {
+      box.innerHTML = '<span class="rci-note">' + esc(cv.error || '暂时看不了曲线') + '</span>' +
+        (cv.status === 'error' ? ' <button class="rci retry" data-act="curve-retry">重试</button>' : '');
+      return;
+    }
+    if (!ready || !cv.data) { box.innerHTML = ''; return; }
+    var html = '';
+    cv.data.mistakes.slice(0, 3).forEach(function (s) {
+      html += '<button class="rci ' + s.cls + (s.step === step ? ' on' : '') + '" data-step="' + s.step + '">' +
+        (s.cls === 'bad' ? '失误' : '小失') + ' · 第 ' + s.step + ' 手 ' + esc(s.moveLabel) + ' ' + ReviewCurve.deltaText(s.delta) + '</button>';
+    });
+    cv.data.goods.slice(0, 2).forEach(function (s) {
+      html += '<button class="rci good' + (s.step === step ? ' on' : '') + '" data-step="' + s.step + '">好手 · 第 ' + s.step + ' 手 ' + esc(s.moveLabel) + ' ' + ReviewCurve.deltaText(s.delta) + '</button>';
+    });
+    if (cv.data.mistakes.length > 3) html += '<span class="rci-note">另有 ' + (cv.data.mistakes.length - 3) + ' 处波动未列出</span>';
+    if (!html) html = '<span class="rci-note">这盘没有明显的胜率波动（单步变化都在 6% 以内）</span>';
+    box.innerHTML = html;
+  }
+
+  function reviewMetaExtra(step) {
+    var cv = state.reviewCurve;
+    if (!cv || cv.status !== 'ready' || !cv.data || !state.review) return '';
+    var g = state.review.game;
+    var pt = cv.data.byPoint[step];
+    if (!pt) return '';
+    var src = cv.source === 'katago' ? 'KataGo 分析' : '本地 AI 估算';
+    if (step === 0) return '<br>黑棋胜率 <b>' + ReviewCurve.pct(pt.winrate) + '</b>（' + src + '）';
+    var info = cv.data.byStep[step];
+    if (!info) return '';
+    var out = '<br>黑棋胜率 <b>' + ReviewCurve.pct(pt.winrate) + '</b>（' + src + '）';
+    if (info.delta != null) {
+      out += ' · ' + (info.mover === 2 ? '白方' : '黑方') + '胜率 <b>' + ReviewCurve.deltaText(info.delta) + '</b>';
+      if (info.cls) out += '（' + ReviewCurve.label[info.cls] + '）';
+    }
+    var actual = g.moves[step - 1] || {};
+    var actualLabel = actual.pass || actual.x < 0 ? '停一手' : Coach.coordLabel(g.size, actual.x, actual.y);
+    if (info.recommended && info.recommended !== actualLabel && (info.cls === 'bad' || info.cls === 'warn')) {
+      out += '<br>AI 更推荐 <b>' + esc(info.recommended) + '</b>（上一局面的首选）';
+    }
+    return out;
+  }
+
   function openReview(game) {
     if (!game || !game.moves || !game.moves.length) { toast('这盘还没有落子'); return; }
     closeSheet();
     state.reviewAnalysis = null;
+    state.reviewCurve = null;
     state.review = { game: game, step: game.moves.length, asked: '' };
     var badge = resultBadge(game);
     var dateText = game.source === 'import' && game.date ? game.date : fmtWhen(game.startedAt);
@@ -1631,9 +1808,11 @@
     requestAnimationFrame(function () {
       reviewView.resize();
       reviewAt(game.moves.length);
+      startReviewCurve(game);
     });
   }
   function closeReview() {
+    state.reviewCurveToken++;
     $('#review').classList.remove('open');
     $('#review').setAttribute('aria-hidden', 'true');
     state.review = null;
@@ -1672,7 +1851,8 @@
         if (g.result === 'imported' && g.sgfResult) meta += '（棋谱记录）';
       }
     }
-    $('#review-meta').innerHTML = meta;
+    $('#review-meta').innerHTML = meta + reviewMetaExtra(step);
+    refreshReviewCurve();
     var askBtn = $('#review-ask');
     askBtn.textContent = g.source === 'import' || g.result === 'unfinished' ? '问教练这盘棋' : '问教练复盘';
   }
@@ -1896,8 +2076,13 @@
     if (cc && cc.mode === 'review') {
       var rg = cc.game;
       var step = Math.min(cc.step, rg.moves.length);
-      var rb = replayBoard(rg, step);
-      var last = step > 0 ? rg.moves[step - 1] : null;
+    var rb = replayBoard(rg, step);
+    var last = step > 0 ? rg.moves[step - 1] : null;
+    var cv = state.reviewCurve;
+    var curveText = '';
+    if (cv && cv.status === 'ready' && cv.points && cv.points.length && cv.gameId === rg.id) {
+      curveText = ReviewCurve.summary(rg, cv.points, cv.source === 'katago' ? '电脑 KataGo' : '本地 AI（粗略）');
+    }
     return {
       mode: 'review', size: rg.size, komi: rg.komi, board: rb, humanColor: rg.humanColor || 1,
       moves: rg.moves.slice(0, step), moveNo: step,
@@ -1906,7 +2091,8 @@
       turn: step % 2 === 0 ? 1 : 2,
       engine: rg.size === 19 ? 'katago' : 'local',
       aiRankLabel: rg.size === 19 ? rankLabel(rg.rank || state.settings.aiRank19) + '（KataGo 人类棋风档位）' : '',
-      analysis: state.reviewAnalysis || null
+      analysis: state.reviewAnalysis || null,
+      curveText: curveText
     };
   }
   if (!g) return null;
@@ -2206,6 +2392,23 @@
     $('#review-ask').addEventListener('click', reviewAsk);
     $('#review-export').addEventListener('click', reviewExport);
     $('#review-delete').addEventListener('click', reviewDelete);
+    $('#review-insights').addEventListener('click', function (e) {
+      var retry = e.target.closest('[data-act="curve-retry"]');
+      if (retry) {
+        if (state.review && state.review.game) startReviewCurve(state.review.game);
+        return;
+      }
+      var chip = e.target.closest('[data-step]');
+      if (chip && state.review) reviewAt(+chip.dataset.step);
+    });
+    $('#review-chart').addEventListener('click', function (e) {
+      if (!state.review) return;
+      var step = ReviewCurve.stepFromEvent(this, e.clientX, state.review.game.moves.length);
+      reviewAt(step);
+    });
+    window.addEventListener('resize', function () {
+      if (state.review && state.reviewCurve) refreshReviewCurve();
+    });
 
     // 弹层内事件委托
     $('#sheet-body').addEventListener('click', onSheetClick);
@@ -2366,6 +2569,11 @@
     if (act === 'ask-coach') { askFromGame(); return; }
     if (act === 'open-api') { openApiSheet(); return; }
     if (act === 'exp-retry') { startExplainLLM(); return; }
+    if (act === 'ai-retry') { retryAi(); return; }
+    if (act === 'curve-retry') {
+      if (state.review && state.review.game) startReviewCurve(state.review.game);
+      return;
+    }
     if (act === 'exp-follow') { askExplainFollowup(el.dataset.q || ''); return; }
     if (act === 'explain-coach') {
       var gg = state.game;
@@ -2409,7 +2617,16 @@
     Engine.init();
     bindEvents();
     Bridge.onChange(function () {
-      if (state.game && state.game.size === 19) { renderPlayers(); renderEval(); }
+      if (state.game && state.game.size === 19) {
+        renderPlayers(); renderEval(); renderCoach();
+        // 引擎连上/恢复时，如果正等它应手，自动续下
+        if (state.game && state.game.size === 19 && !state.game.result && Bridge.isReady() &&
+            !state.thinking && !state.confirmPending && state.aiError && turn() === state.game.aiColor) {
+          state.aiError = '';
+          renderCoach();
+          aiMove();
+        }
+      }
       renderSettings();
     });
     Bridge.init();
@@ -2428,7 +2645,7 @@
     switchTab('game');
     requestAnimationFrame(function () { view.resize(); });
 
-    window.__weiqi = { state: state, view: view, newGame: newGame, sendChat: sendChat, openReview: openReview, Store: Store, Coach: Coach, Sgf: Sgf, Bridge: Bridge };
+    window.__weiqi = { state: state, view: view, newGame: newGame, sendChat: sendChat, openReview: openReview, Store: Store, Coach: Coach, Sgf: Sgf, Bridge: Bridge, ReviewCurve: ReviewCurve };
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
