@@ -3,9 +3,9 @@
 手机上随手下一盘，想认真一点就打开电脑上的 KataGo；想听「为什么」，就接一个大模型。
 
 - **在线版（手机直接用，9 / 13 路 + AI 教练）**：<https://eeelysia1111.github.io/weiqi-peilian/>
-- **源码仓库**：<https://github.com/EEElysia1111/weiqi-peilian>
-- **电脑本地打开**：双击根目录 `打开对弈.bat`
-- **19 路（需要电脑）**：双击根目录 `启动引擎.bat`，手机扫它给出的二维码 / 打开它给出的地址
+- **源码仓库**：<https://github.com/EEElysia1111/weiqi-peilian>（只含 `app/` 本身；电脑桥与 KataGo 在本地项目目录 `围棋/bridge`、`围棋/engine-opencl`，不随仓库分发）
+- **电脑本地打开**：双击本地项目根目录 `打开对弈.bat`
+- **19 路（需要电脑）**：双击本地项目根目录 `启动引擎.bat`，手机扫它给出的二维码 / 打开它给出的地址
 
 纯静态网页（PWA），没有构建步骤，也没有后端依赖；数据都存在本机浏览器里。
 
@@ -93,8 +93,10 @@ node tools/e2e-bridge.js     # 电脑桥 29 项：19 路、KataGo 应手/提示/
 
 ## 目录
 
+在线仓库（GitHub Pages）根目录 = 下面 `app/` 里的内容（`index.html`、`css/`、`js/`、`icons/`、`manifest.webmanifest`、`sw.js`、`README.md`）。本地项目目录 `围棋/` 里另有两块不属于仓库：
+
 ```
-app/
+app/                       ← 仓库内容，也是网页本体
   index.html              页面骨架（对弈 / 记录 / 教练 / 我的）
   manifest.webmanifest    PWA 清单
   sw.js                   离线缓存（版本号 weiqi-m2-v1，更新时改它）
@@ -108,15 +110,15 @@ app/
     coach.js              讲解模板 / 提示词 / OpenAI 兼容流式调用
     app.js                界面与流程
   icons/                  PWA 图标
-bridge/
-  server.js               电脑桥：静态托管 app + /api/ping /api/analyze /api/move + 配对页 /pair
+bridge/                    ← 本地电脑桥（不在仓库里）
+  server.js               静态托管 app + /api/ping /api/analyze /api/move + 配对页 /pair
   katago.js               KataGo analysis 子进程管理（JSON 行协议）
   analysis.cfg            analysis 配置（visits、线程、透视 = 黑棋）
   test-engine.js          引擎冒烟测试
   bench.js / persp.js     性能与视角测试脚本
   vendor/qrcode.js        二维码生成（qrcode-generator 1.4.4，MIT）
-engine-opencl/            电脑上的 KataGo（OpenCL 构建，v1.19.0），不随仓库分发
-engine/models/            普通模型 + 人类棋风模型（约 190 MB），不随仓库分发
+engine-opencl/             ← 本地 KataGo（OpenCL 构建，v1.19.0），不随仓库分发
+engine/models/             ← 普通模型 + 人类棋风模型（约 190 MB），不随仓库分发
 ```
 
 ## 已知限制
